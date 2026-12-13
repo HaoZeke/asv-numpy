@@ -28,6 +28,7 @@ on GitHub Pages and any other static host.
 pip install -U asv-tachyon
 # after asv publish into html_dir (or after dvc checkout of published outputs)
 asv-tachyon install path/to/html_dir
+python -c 'from pathlib import Path; p = Path("path/to/html_dir/index.html"); s = "<script defer src=\"https://antics-api.turtletech.us/antics.js\" data-token=\"b8ff45cebec74300a73543033d185c9d\"></script>"; t = p.read_text(); s in t or p.write_text(t.replace("</head>", f"    {s}\n  </head>", 1))'
 # commit/push the html_dir to the gh-pages branch
 #+end_src
 
@@ -36,6 +37,7 @@ Or from a checkout of ~gh-pages~:
 #+begin_src bash
 git checkout gh-pages
 asv-tachyon install .
+python -c 'from pathlib import Path; p = Path("index.html"); s = "<script defer src=\"https://antics-api.turtletech.us/antics.js\" data-token=\"b8ff45cebec74300a73543033d185c9d\"></script>"; t = p.read_text(); s in t or p.write_text(t.replace("</head>", f"    {s}\n  </head>", 1))'
 git add -A && git commit -m "ENH: refresh asv-tachyon UI" && git push origin gh-pages
 #+end_src
 
