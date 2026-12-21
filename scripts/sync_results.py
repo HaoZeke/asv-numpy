@@ -1,0 +1,195 @@
+"""Pull and push asv result files for a Hugging Face dataset.
+
+The dataset id, revision, and token variable name come from CLI flags or
+environment variables.
+Nothing in this file hard-codes a repository, revision, or token.
+Pull works without a token for public datasets; push requires a token.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from huggingface_hub import HfApi, snapshot_download
+
+SKIP_PARTS = frozenset({".cache", ".git", "__pycache__"})
+DEFAULT_RESULTS = Path("asv_outputs/results")
+DEFAULT_PATH = "results"
+DEFAULT_TOKEN_ENV = "HF_TOKEN"
+
+
+class SyncError(Exception):
+    """The sync cannot run with the options it was given."""
+
+
+@dataclass(frozen=True)
+class Options:
+    """Resolved user options for one sync."""
+
+    action: str
+    repo_id: str
+    revision: str
+    token_env: str
+    results_dir: Path
+    path_in_repo: str
+    dry_run: bool
+
+
+def iter_result_files(root: Path) -> list[Path]:
+    """Files that a push would send."""
+    if not root.is_dir():
+        return []
+    files: list[Path] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.suffix == ".pyc":
+            continue
+        if any(part in SKIP_PARTS for part in path.parts):
+            continue
+        files.append(path)
+    return files
+
+
+def _env_or_flag(flag: str | None, env_name: str) -> str:
+    if flag:
+        return flag
+    return os.environ.get(env_name, "").strip()
+
+
+def _path_env(name: str, default: Path) -> Path:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    return Path(raw)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Sync asv result files with a Hugging Face dataset.",
+    )
+    parser.add_argument("action", choices=("pull", "push"))
+    parser.add_argument("--repo-id", default=None)
+    parser.add_argument("--revision", default=None)
+    parser.add_argument(
+        "--token-env",
+        default=None,
+        help=(
+            "Name of the environment variable that holds the token. "
+            f"Defaults to {DEFAULT_TOKEN_ENV} when HF_RESULTS_TOKEN_ENV is unset."
+        ),
+    )
+    parser.add_argument("--results-dir", type=Path, default=None)
+    parser.add_argument("--path-in-repo", default=None)
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the plan and do not contact the dataset host.",
+    )
+    return parser
+
+
+def options_from_args(argv: list[str] | None = None) -> Options:
+    args = build_parser().parse_args(argv)
+    repo_id = _env_or_flag(args.repo_id, "HF_RESULTS_REPO_ID")
+    revision = _env_or_flag(args.revision, "HF_RESULTS_REVISION")
+    token_env = _env_or_flag(args.token_env, "HF_RESULTS_TOKEN_ENV") or DEFAULT_TOKEN_ENV
+    results = args.results_dir or _path_env("HF_RESULTS_DIR", DEFAULT_RESULTS)
+    path_in_repo = (
+        args.path_in_repo
+        if args.path_in_repo is not None
+        else os.environ.get("HF_RESULTS_PATH", DEFAULT_PATH)
+    ).strip("/")
+    missing = []
+    if not repo_id:
+        missing.append("repo id (--repo-id or HF_RESULTS_REPO_ID)")
+    if not revision:
+        missing.append("revision (--revision or HF_RESULTS_REVISION)")
+    if missing:
+        raise SyncError("Missing " + " and ".join(missing) + ".")
+    return Options(
+        action=args.action,
+        repo_id=repo_id,
+        revision=revision,
+        token_env=token_env,
+        results_dir=results,
+        path_in_repo=path_in_repo,
+        dry_run=args.dry_run,
+    )
+
+
+def optional_token(token_env: str) -> str | None:
+    """Return the token if set, otherwise None."""
+    token = os.environ.get(token_env, "").strip()
+    return token or None
+
+
+def require_token(token_env: str) -> str:
+    """Return the token. The value is never included in the error text."""
+    token = optional_token(token_env)
+    if not token:
+        raise SyncError(f"Set the token in the environment variable {token_env}.")
+    return token
+
+
+def pull(opts: Options) -> int:
+    local_dir = opts.results_dir.parent if opts.path_in_repo else opts.results_dir
+    if opts.dry_run:
+        print(f"dry-run pull {opts.repo_id} revision {opts.revision} into {opts.results_dir}")
+        return 0
+    token = optional_token(opts.token_env)
+    allow = f"{opts.path_in_repo}/**" if opts.path_in_repo else None
+    snapshot_download(
+        repo_id=opts.repo_id,
+        repo_type="dataset",
+        revision=opts.revision,
+        local_dir=str(local_dir),
+        allow_patterns=allow,
+        token=token,
+    )
+    print(f"pulled {opts.repo_id} revision {opts.revision}")
+    return 0
+
+
+def push(opts: Options) -> int:
+    files = iter_result_files(opts.results_dir)
+    if opts.dry_run:
+        print(
+            f"dry-run push {len(files)} files from {opts.results_dir} "
+            f"to {opts.repo_id} revision {opts.revision}"
+        )
+        return 0
+    if not opts.results_dir.is_dir():
+        raise SyncError(f"Results directory does not exist: {opts.results_dir}")
+    token = require_token(opts.token_env)
+    HfApi().upload_folder(
+        repo_id=opts.repo_id,
+        repo_type="dataset",
+        folder_path=opts.results_dir,
+        path_in_repo=opts.path_in_repo or None,
+        revision=opts.revision,
+        token=token,
+        commit_message="Update asv results",
+        ignore_patterns=["**/.cache/**", "**/.git/**", "**/__pycache__/**", "**/*.pyc"],
+    )
+    print(f"pushed {len(files)} files to {opts.repo_id} revision {opts.revision}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        opts = options_from_args(argv)
+        if opts.action == "pull":
+            return pull(opts)
+        return push(opts)
+    except SyncError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
