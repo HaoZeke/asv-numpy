@@ -2,15 +2,62 @@
 
 * About
 
-This is a simple repository to setup and run NumPy ~asv~ benchmarks. The results
-are stored with ~dvc~ on
-[[https://dagshub.com/HaoZeke/asv-numpy][DagsHub]].
-** Usage
-Since the data is stored with ~dvc~ we have some additional steps.
+This repository runs the NumPy ~asv~ benchmark suite.
+Published numbers are Valgrind Cachegrind instruction counts.
+Wall clock timing stays available as an option.
+Results live in a Hugging Face dataset instead of DVC.
+The dataset id and token variable are user options.
+
+* Usage
+
+Initialize the submodule and install the Python and system packages.
+
 #+begin_src bash
-micromamba create -f environment.yml
-micromamba activate numpy-bench
-# Follow the dvc repo setup instructions
+git submodule update --init
+python3 -m pip install -r requirements.txt
+sudo apt-get install -y build-essential gfortran libopenblas-dev ninja-build pkg-config python3-dev valgrind
+#+end_src
+
+Point ~ASV_HPC_KIT_SPEC~ and ~ASV_BENCH_VALGRIND_SPEC~ at the plugin
+requirements.
+Then run a single benchmark across two release tags and build the site.
+
+#+begin_src bash
+export ASV_HPC_KIT_SPEC="<asv-hpc-kit pip requirement>"
+export ASV_BENCH_VALGRIND_SPEC="<asv_bench_valgrind pip requirement>"
+export ASV_HPC_PROFILE_DIR="$PWD/profile-staging"
+mkdir -p "$ASV_HPC_PROFILE_DIR"
+python3 scripts/install_measure_plugins.py
+git -C numpy fetch --tags origin
+printf '%s\n' v2.4.6 v2.5.5 > revs.txt
+asv machine --yes --machine cachegrind
+asv run --machine cachegrind -b 'cachegrind_ir_time_array_1$' HASHFILE:revs.txt
+asv publish
+python3 scripts/publish_site.py --html-dir asv_outputs/html --staging-dir "$ASV_HPC_PROFILE_DIR"
+#+end_src
+
+Pull stored results before a run and push new results after.
+
+#+begin_src bash
+export HF_RESULTS_REPO_ID="owner/dataset"
+export HF_RESULTS_REVISION="main"
+export HF_RESULTS_TOKEN_ENV="HF_TOKEN"
+python3 scripts/sync_results.py pull
+python3 scripts/sync_results.py push
+#+end_src
+
+Pass ~--dry-run~ to print the sync plan locally.
+
+#+begin_src bash
+python3 scripts/sync_results.py pull --dry-run
+python3 scripts/sync_results.py push --dry-run
+#+end_src
+
+Set ~ASV_NUMPY_METRIC=wallclock~ to run wall clock timings instead of
+Cachegrind counts.
+
+#+begin_src bash
+ASV_NUMPY_METRIC=wallclock asv run -b 'time_array_1$' HEAD^!
 #+end_src
 
 * Site
@@ -42,48 +89,28 @@ git add -A && git commit -m "ENH: refresh asv-tachyon UI" && git push origin gh-
 #+end_src
 
 * Contributing
-We welcome contributed results as PRs.
-** Setup
-Please ensure at a minimum that the machine being used is [[https://asv.readthedocs.io/en/stable/tuning.html][tuned for benchmarks]].
-#+begin_src bash
-export OPENBLAS_NUM_THREADS=1
-export MKL_NUM_THREADS=1
-export OMP_NUM_THREADS=1
-sudo python -mpyperf system tune
-#+end_src
-If running within ~docker~ keep the ~seccomp~ [[https://pythonspeed.com/articles/docker-performance-overhead/][issues]] (among others) in mind. It
-would be best to use an unloaded bare metal machine.
 
-Additionally, try to have at-least a few isolated CPUs via the ~isolcpus~ kernel
-parameter.
-** Contributing
-We welcome contributed results as PRs. For generating subsets of interest:
-#+begin_src bash
-# Get commits for tags
-# delete tag_commits.txt before re-runs
-for gtag in $(git tag --list --sort taggerdate | grep "^v"); do
-    git log $gtag --oneline -n1 --decorate=no | awk '{print $1;}' >> tag_commits_only.txt
-done
-# Use the last 20
-tail --lines=20 tag_commits_only.txt > 20_vers.txt
-asv run -m $(hostnamectl hostname) -j HASHFILE:20_vers.txt
-#+end_src
-
-Note that each tag and the corresponding commit is already shipped in ~subsets~
-so this can be simply:
+Regenerate ~subsets/tag_commits.txt~ when the ~numpy~ pin moves.
 
 #+begin_src bash
-cat subsets/tag_commits.txt | awk '{print $2;}' | tail --lines=20 > 20_vers.txt
-asv run -m $(hostnamectl hostname) -j HASHFILE:20_vers.txt
+python3 scripts/gen_tag_commits.py
 #+end_src
 
-When there are new benchmarks, skip the existing ones by running:
+Regenerate ~benchmarks/numpy_cachegrind.py~ when changing exported
+Cachegrind prefixes.
 
 #+begin_src bash
-asv run HASHFILE:20_vers.txt -k
+python3 scripts/gen_cachegrind_suite.py
+python3 scripts/gen_cachegrind_suite.py --check
 #+end_src
 
-** Commiting Results
-We use ~dvc~ and DagsHub for storing the machine data.
+Use the tail of ~subsets/tag_commits.txt~ as a ~HASHFILE~.
+
+#+begin_src bash
+awk '{print $2}' subsets/tag_commits.txt | tail -n 20 > revs.txt
+asv run --machine cachegrind -k HASHFILE:revs.txt
+#+end_src
+
 * License
+
 MIT.
