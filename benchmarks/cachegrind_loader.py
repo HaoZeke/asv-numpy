@@ -1,0 +1,205 @@
+"""Bind NumPy benchmark functions under Cachegrind names.
+
+asv_runner selects a benchmark type by function name prefix.
+The measurement child imports a function by its module and qualname.
+Rebinding the original function object keeps the child import scoped to
+one NumPy benchmark module and preserves the upstream version hash.
+timeraw methods are skipped because they return source strings rather
+than running the workload directly.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import os
+import pkgutil
+import sys
+from pathlib import Path
+from types import FunctionType, ModuleType
+
+PACKAGE = "numpy_bench_src"
+TIMED_PREFIXES = ("time_", "peakmem_", "track_", "mem_")
+DEFAULT_COUNT_PREFIXES = ("cachegrind_ir_",)
+METRIC_CACHEGRIND = "cachegrind"
+METRIC_WALLCLOCK = "wallclock"
+METRIC_BOTH = "both"
+METRICS = (METRIC_CACHEGRIND, METRIC_WALLCLOCK, METRIC_BOTH)
+CACHEGRIND_TIMEOUT = 600
+_SKIP_ATTRS = {"setup", "teardown", "setup_cache"}
+
+
+def install(
+    module_globals: dict[str, object],
+    source_root: str | Path,
+    metric: str | None = None,
+    count_prefixes: tuple[str, ...] = DEFAULT_COUNT_PREFIXES,
+) -> None:
+    """Export benchmarks from source_root/numpy_bench_src into globals."""
+    chosen = _metric(metric)
+    link = _package_link(Path(source_root))
+    package = _load_package(link)
+    for module in _iter_modules(package):
+        _export_module(module, module_globals, chosen, count_prefixes)
+    _force_path(package, link)
+
+
+def _metric(metric: str | None) -> str:
+    if metric is None:
+        metric = os.environ.get("ASV_NUMPY_METRIC", METRIC_CACHEGRIND)
+    chosen = metric.strip() or METRIC_CACHEGRIND
+    if chosen not in METRICS:
+        known = ", ".join(METRICS)
+        raise ValueError(f"unknown metric {chosen!r}; expected one of {known}")
+    return chosen
+
+
+def _package_link(source_root: Path) -> Path:
+    link = (source_root / PACKAGE).absolute()
+    if not link.exists():
+        raise FileNotFoundError(
+            f"Missing {link}. Initialize the numpy submodule before running benchmarks."
+        )
+    return link
+
+
+def _load_package(link: Path) -> ModuleType:
+    parent = str(link.parent)
+    if parent not in sys.path:
+        sys.path.insert(0, parent)
+    package = importlib.import_module(PACKAGE)
+    _force_path(package, link)
+    return package
+
+
+def _force_path(package: ModuleType, link: Path) -> None:
+    # Keep the symlink path so the child imports by the same package name.
+    package.__path__ = [str(link)]
+
+
+def _iter_modules(package: ModuleType) -> list[ModuleType]:
+    modules = [package]
+    prefix = f"{PACKAGE}."
+    for info in pkgutil.walk_packages(package.__path__, prefix=prefix):
+        try:
+            modules.append(importlib.import_module(info.name))
+        except Exception as exc:
+            print(f"skipping {info.name}: {exc}", file=sys.stderr)
+    return modules
+
+
+def _export_module(
+    module: ModuleType,
+    module_globals: dict[str, object],
+    metric: str,
+    count_prefixes: tuple[str, ...],
+) -> None:
+    want_cachegrind = metric in (METRIC_CACHEGRIND, METRIC_BOTH)
+    want_wallclock = metric in (METRIC_WALLCLOCK, METRIC_BOTH)
+    for name, value in list(module.__dict__.items()):
+        if name.startswith("_"):
+            continue
+        if inspect.isclass(value) and value.__module__ == module.__name__:
+            _export_class(
+                value, module, module_globals, want_cachegrind, want_wallclock, count_prefixes
+            )
+        elif isinstance(value, FunctionType) and value.__module__ == module.__name__:
+            _export_function(
+                name, value, module_globals, want_cachegrind, want_wallclock, count_prefixes
+            )
+
+
+def _export_class(
+    cls: type,
+    module: ModuleType,
+    module_globals: dict[str, object],
+    want_cachegrind: bool,
+    want_wallclock: bool,
+    count_prefixes: tuple[str, ...],
+) -> None:
+    methods = _bench_methods(cls)
+    if not methods:
+        return
+    if want_wallclock:
+        wall_name = _disambiguate(module_globals, cls.__name__, module)
+        wall_cls = cls if wall_name == cls.__name__ else type(wall_name, (cls,), {})
+        _claim(module_globals, wall_cls.__name__, wall_cls)
+    if not want_cachegrind:
+        return
+    namespace: dict[str, object] = _plain_attrs(cls)
+    namespace["timeout"] = _timeout(namespace.get("timeout"))
+    namespace["rounds"] = 1
+    for prefix in count_prefixes:
+        for name, descriptor in methods:
+            namespace[f"{prefix}{name}"] = descriptor
+    exported_name = _disambiguate(module_globals, f"cachegrind_ir_{cls.__name__}", module)
+    exported = type(exported_name, (), namespace)
+    _claim(module_globals, exported.__name__, exported)
+
+
+def _export_function(
+    name: str,
+    func: FunctionType,
+    module_globals: dict[str, object],
+    want_cachegrind: bool,
+    want_wallclock: bool,
+    count_prefixes: tuple[str, ...],
+) -> None:
+    if not _is_bench_name(name):
+        return
+    if want_wallclock:
+        _claim(module_globals, _disambiguate(module_globals, name, func.__module__), func)
+    if want_cachegrind:
+        for prefix in count_prefixes:
+            exported_name = _disambiguate(module_globals, f"{prefix}{name}", func.__module__)
+            _claim(module_globals, exported_name, func)
+
+
+def _bench_methods(cls: type) -> list[tuple[str, object]]:
+    methods: list[tuple[str, object]] = []
+    for name, value in cls.__dict__.items():
+        if not _is_bench_name(name):
+            continue
+        if isinstance(value, (FunctionType, staticmethod, classmethod)):
+            methods.append((name, value))
+    return methods
+
+
+def _plain_attrs(cls: type) -> dict[str, object]:
+    attrs: dict[str, object] = {}
+    for name, value in cls.__dict__.items():
+        if name.startswith("_") or name in _SKIP_ATTRS:
+            continue
+        if isinstance(value, (FunctionType, staticmethod, classmethod, property)):
+            continue
+        attrs[name] = value
+    return attrs
+
+
+def _timeout(current: object) -> int:
+    try:
+        value = int(current) if current is not None else 0
+    except (TypeError, ValueError):
+        value = 0
+    return max(value, CACHEGRIND_TIMEOUT)
+
+
+def _is_bench_name(name: str) -> bool:
+    return name.startswith(TIMED_PREFIXES)
+
+
+def _disambiguate(module_globals: dict[str, object], name: str, module: ModuleType | str) -> str:
+    """Disambiguate duplicate class names across NumPy benchmark modules."""
+    if name not in module_globals:
+        return name
+    module_name = module if isinstance(module, str) else module.__name__
+    candidate = f"{name}_{module_name.rsplit('.', 1)[-1]}"
+    if candidate in module_globals:
+        raise RuntimeError(f"duplicate benchmark name {name}")
+    return candidate
+
+
+def _claim(module_globals: dict[str, object], name: str, value: object) -> None:
+    if name in module_globals:
+        raise RuntimeError(f"duplicate benchmark name {name}")
+    module_globals[name] = value
