@@ -155,24 +155,58 @@ def _export_function(
             _claim(module_globals, exported_name, func)
 
 
+def _rebind_inherited(value: object, cls: type, name: str) -> object:
+    kind = type(value) if isinstance(value, (staticmethod, classmethod)) else None
+    func = value.__func__ if kind is not None else value
+    copied = FunctionType(
+        func.__code__,
+        func.__globals__,
+        name,
+        func.__defaults__,
+        func.__closure__,
+    )
+    copied.__module__ = func.__module__
+    copied.__qualname__ = f"{cls.__name__}.{name}"
+    copied.__kwdefaults__ = func.__kwdefaults__
+    copied.__dict__.update(func.__dict__)
+    if kind is staticmethod:
+        return staticmethod(copied)
+    if kind is classmethod:
+        return classmethod(copied)
+    return copied
+
+
 def _bench_methods(cls: type) -> list[tuple[str, object]]:
     methods: list[tuple[str, object]] = []
-    for name, value in cls.__dict__.items():
-        if not _is_bench_name(name):
+    seen: set[str] = set()
+    for base in cls.__mro__:
+        if base is object:
             continue
-        if isinstance(value, (FunctionType, staticmethod, classmethod)):
-            methods.append((name, value))
+        for name, value in base.__dict__.items():
+            if name in seen or not _is_bench_name(name):
+                continue
+            seen.add(name)
+            raw = value.__func__ if isinstance(value, (staticmethod, classmethod)) else value
+            if not isinstance(raw, FunctionType):
+                continue
+            if base is cls:
+                methods.append((name, value))
+            else:
+                methods.append((name, _rebind_inherited(value, cls, name)))
     return methods
 
 
 def _plain_attrs(cls: type) -> dict[str, object]:
     attrs: dict[str, object] = {}
-    for name, value in cls.__dict__.items():
-        if name.startswith("_") or name in _SKIP_ATTRS:
+    for base in reversed(cls.__mro__):
+        if base is object:
             continue
-        if isinstance(value, (FunctionType, staticmethod, classmethod, property)):
-            continue
-        attrs[name] = value
+        for name, value in base.__dict__.items():
+            if name.startswith("_") or name in _SKIP_ATTRS:
+                continue
+            if isinstance(value, (FunctionType, staticmethod, classmethod, property)):
+                continue
+            attrs[name] = value
     return attrs
 
 

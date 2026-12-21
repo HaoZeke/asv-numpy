@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from benchmarks.cachegrind_loader import install
 from scripts import (
     gen_cachegrind_suite,
     gen_tag_commits,
@@ -61,6 +63,55 @@ class TestRefresh(unittest.TestCase):
         twice = publish_site.insert_antics(once)
         self.assertEqual(once, twice)
         self.assertEqual(once.count(publish_site.ANTICS_SNIPPET), 1)
+
+    def test_inherited_timed_method_names_public_subclass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "numpy_bench_src"
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "bench_child.py").write_text(
+                "class Base:\n"
+                "    params = [0]\n"
+                "    def setup(self):\n"
+                "        self.seen = 'base'\n"
+                "    def time_work(self):\n"
+                "        return 1\n"
+                "\n"
+                "\n"
+                "class Core(Base):\n"
+                "    def time_array_1(self):\n"
+                "        return 2\n"
+                "\n"
+                "\n"
+                "class Child(Base):\n"
+                "    params = [1]\n"
+                "\n"
+                "\n"
+                "class Grand(Child):\n"
+                "    flag = True\n",
+                encoding="utf-8",
+            )
+            for key in list(sys.modules):
+                if key == "numpy_bench_src" or key.startswith("numpy_bench_src."):
+                    del sys.modules[key]
+            ns: dict[str, object] = {}
+            install(ns, root, metric="cachegrind")
+            bench = sys.modules["numpy_bench_src.bench_child"]
+            core = ns["cachegrind_ir_Core"]
+            self.assertIs(core.cachegrind_ir_time_array_1, bench.Core.time_array_1)
+            self.assertEqual(core.cachegrind_ir_time_array_1.__module__, bench.__name__)
+            self.assertEqual(core.cachegrind_ir_time_array_1.__qualname__, "Core.time_array_1")
+            child = ns["cachegrind_ir_Child"]
+            child_fn = child.cachegrind_ir_time_work
+            self.assertIsNot(child_fn, bench.Base.time_work)
+            self.assertEqual(child_fn.__module__, bench.__name__)
+            self.assertEqual(child_fn.__qualname__, "Child.time_work")
+            self.assertEqual(child.params, [1])
+            grand = ns["cachegrind_ir_Grand"]
+            self.assertEqual(grand.params, [1])
+            self.assertTrue(grand.flag)
+            self.assertEqual(grand.cachegrind_ir_time_work.__qualname__, "Grand.time_work")
 
 
 if __name__ == "__main__":
