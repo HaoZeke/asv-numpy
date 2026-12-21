@@ -1,0 +1,6 @@
+asv==0.6.6
+asv_runner==0.3.2
+huggingface_hub==2.8.0
+asv-tachyon==0.5.8
+build==1.6.1
+virtualenv==21.19.0
