@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 from benchmarks.cachegrind_loader import install
 from scripts import (
@@ -32,6 +35,25 @@ class TestRefresh(unittest.TestCase):
             ),
             ("kit", "vg"),
         )
+
+    def test_plugin_install_failure_hides_requirement(self) -> None:
+        marker = "git+https://dummyuser:dummymarker@127.0.0.1/x.git"
+        err = install_measure_plugins.subprocess.CalledProcessError(
+            1, [sys.executable, "-m", "pip", "install", marker]
+        )
+        buf = io.StringIO()
+        env = {
+            "ASV_HPC_KIT_SPEC": marker,
+            "ASV_BENCH_VALGRIND_SPEC": marker,
+        }
+        with patch.object(install_measure_plugins.subprocess, "run", side_effect=err):
+            with patch.dict(install_measure_plugins.os.environ, env):
+                with redirect_stderr(buf):
+                    code = install_measure_plugins.main()
+        text = buf.getvalue()
+        self.assertEqual(code, 1)
+        self.assertNotIn(marker, text)
+        self.assertIn("pip install failed for a measurement plugin.", text)
 
     def test_sync_dry_run_and_missing_options(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

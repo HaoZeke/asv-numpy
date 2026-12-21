@@ -64,7 +64,11 @@ def main() -> int:
             file=sys.stderr,
         )
         return 0
-    install(specs)
+    try:
+        install(specs)
+    except subprocess.CalledProcessError:
+        print("pip install failed for a measurement plugin.", file=sys.stderr)
+        return 1
     print("Installed measurement plugins.")
     return 0
 
