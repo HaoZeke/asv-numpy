@@ -62,6 +62,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install system packages
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -79,6 +80,10 @@ jobs:
             echo "ASV_NUMPY_CAN_PUSH=1" >> "${GITHUB_ENV}"
           fi
           python -m pip install -r requirements.txt
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]; then
+            echo "Push runs publish stored results without measuring."
+            exit 0
+          fi
           if [ -z "${ASV_HPC_KIT_SPEC}" ] || [ -z "${ASV_BENCH_VALGRIND_SPEC}" ]; then
             echo "Measurement plugins are not configured. Stored results are published as they are."
             exit 0
@@ -90,9 +95,16 @@ jobs:
         env:
           HF_RESULTS_REPO_ID: ${{ vars.HF_RESULTS_REPO_ID }}
           HF_RESULTS_REVISION: ${{ vars.HF_RESULTS_REVISION }}
+          HF_RESULTS_PUSH_REVISION: main
           HF_RESULTS_TOKEN_ENV: HF_TOKEN
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: python scripts/sync_results.py pull
+        run: |
+          set -euo pipefail
+          if [ "${ASV_NUMPY_MEASURE:-}" = "1" ]; then
+            python scripts/sync_results.py pull --revision "${HF_RESULTS_PUSH_REVISION}"
+          else
+            python scripts/sync_results.py pull
+          fi
 
       - name: Run Cachegrind benchmarks
         if: ${{ env.ASV_NUMPY_MEASURE == '1' && github.event_name == 'workflow_dispatch' }}
@@ -107,16 +119,16 @@ jobs:
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
           NUMEXPR_NUM_THREADS: "1"
-          BENCH_REGEX: ${{ inputs.benchmark_regex }}
+          BENCH_REGEX: ${{ inputs.benchmark_regex || 'cachegrind_ir_time_array_1$' }}
           COMMITS: ${{ inputs.commits }}
         run: |
           set -euo pipefail
           mkdir -p "${ASV_HPC_PROFILE_DIR}"
           commits_file="${RUNNER_TEMP}/commits.txt"
-          if [ -n "${COMMITS}" ]; then
+          read -r -a names <<< "${COMMITS}"
+          if [ "${#names[@]}" -gt 0 ]; then
             : > "${commits_file}"
             git -C numpy fetch --tags origin
-            read -r -a names <<< "${COMMITS}"
             for name in "${names[@]}"; do
               git -C numpy rev-parse "${name}^{commit}" >> "${commits_file}"
             done

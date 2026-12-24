@@ -91,6 +91,58 @@ class TestRefresh(unittest.TestCase):
                 else:
                     upload.assert_not_called()
 
+    def test_pull_branch_records_resolved_sha_for_guarded_push(self) -> None:
+        first_head = "a" * 40
+        pushed_head = "b" * 40
+        moved_head = "c" * 40
+        env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp) / "results"
+            results_dir.mkdir()
+            (results_dir / "sample.json").write_text("{}", encoding="utf-8")
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                sync_results, "snapshot_download"
+            ) as download, patch.dict(sync_results.os.environ, env):
+                api.return_value.repo_info.return_value.sha = first_head
+                rc = sync_results.main(
+                    ["pull", "--revision", "main", "--results-dir", str(results_dir)]
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(download.call_args.kwargs["revision"], first_head)
+            self.assertEqual(
+                sync_results.iter_result_files(results_dir),
+                [results_dir / "sample.json"],
+            )
+            with patch.object(sync_results, "HfApi") as api, patch.dict(
+                sync_results.os.environ, env
+            ):
+                api.return_value.repo_info.return_value.sha = first_head
+                api.return_value.upload_folder.return_value.oid = pushed_head
+                rc = sync_results.main(["push", "--results-dir", str(results_dir)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                api.return_value.upload_folder.call_args.kwargs["parent_commit"],
+                first_head,
+            )
+            with patch.object(sync_results, "HfApi") as api, patch.dict(
+                sync_results.os.environ, env
+            ), redirect_stderr(io.StringIO()):
+                api.return_value.repo_info.return_value.sha = moved_head
+                rc = sync_results.main(["push", "--results-dir", str(results_dir)])
+            self.assertEqual(rc, 2)
+            api.return_value.upload_folder.assert_not_called()
+
+    def test_push_refuses_non_sha_pulled_revision_without_marker(self) -> None:
+        env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": "main"}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "sample.json").write_text("{}", encoding="utf-8")
+            with patch.object(sync_results, "HfApi") as api, patch.dict(
+                sync_results.os.environ, env
+            ), redirect_stderr(io.StringIO()):
+                rc = sync_results.main(["push", "--results-dir", tmp])
+            self.assertEqual(rc, 2)
+            api.return_value.upload_folder.assert_not_called()
+
     def test_stable_tag_filter(self) -> None:
         self.assertTrue(gen_tag_commits.is_stable("v2.5.5"))
         self.assertTrue(gen_tag_commits.is_stable("v1.10.0.post2"))

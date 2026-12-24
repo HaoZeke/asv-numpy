@@ -40,10 +40,15 @@ python3 scripts/publish_site.py --html-dir asv_outputs/html --staging-dir "$ASV_
 Pull stored results before a run and push new results after.
 ~results-store.json~ pins the
 [[https://huggingface.co/datasets/HaoZeke/asv-numpy-results][HaoZeke/asv-numpy-results]] dataset and its revision.
-A pull reads that pinned revision.
+A pull reads that pinned revision by default and records its resolved
+commit SHA for the next push.
+Pass ~--revision main~ before measuring to build on the latest dataset
+branch head.
+The Pages workflow pulls dataset branch ~main~ before a manual
+measurement run and pulls the pinned revision when it only publishes.
 A push writes to the dataset branch named in ~results-store.json~ and
 needs a token.
-A push stops when that branch has moved past the pulled revision.
+A push stops when that branch has moved past the pulled commit SHA.
 Counts from different hosts differ by several percent, so give each host
 its own machine name.
 ~cachegrind~ is the host that measured the stored results.

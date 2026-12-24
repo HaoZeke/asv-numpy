@@ -23,6 +23,7 @@ DEFAULT_RESULTS = Path("asv_outputs/results")
 DEFAULT_PATH = "results"
 DEFAULT_TOKEN_ENV = "HF_TOKEN"
 COMMIT_SHA = re.compile(r"[0-9a-f]{7,40}")
+PULLED_REVISION_FILE = Path(".cache") / "pulled-revision"
 STORE_CONFIG = Path(__file__).resolve().parents[1] / "results-store.json"
 
 
@@ -161,6 +162,25 @@ def require_token(token_env: str) -> str:
     return token
 
 
+def _pulled_revision_path(results_dir: Path) -> Path:
+    return results_dir / PULLED_REVISION_FILE
+
+
+def _read_pulled_revision(results_dir: Path) -> str:
+    path = _pulled_revision_path(results_dir)
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8").strip()
+
+
+def _write_pulled_revision(results_dir: Path, revision: str) -> None:
+    if not COMMIT_SHA.fullmatch(revision):
+        return
+    path = _pulled_revision_path(results_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{revision}\n", encoding="utf-8")
+
+
 def pull(opts: Options) -> int:
     local_dir = opts.results_dir.parent if opts.path_in_repo else opts.results_dir
     if opts.dry_run:
@@ -168,15 +188,21 @@ def pull(opts: Options) -> int:
         return 0
     token = optional_token(opts.token_env)
     allow = f"{opts.path_in_repo}/**" if opts.path_in_repo else None
+    resolved = HfApi().repo_info(
+        opts.repo_id, repo_type="dataset", revision=opts.revision, token=token
+    ).sha
+    if not resolved:
+        raise SyncError(f"Could not resolve {opts.repo_id} revision {opts.revision}.")
     snapshot_download(
         repo_id=opts.repo_id,
         repo_type="dataset",
-        revision=opts.revision,
+        revision=resolved,
         local_dir=str(local_dir),
         allow_patterns=allow,
         token=token,
     )
-    print(f"pulled {opts.repo_id} revision {opts.revision}")
+    _write_pulled_revision(opts.results_dir, resolved)
+    print(f"pulled {opts.repo_id} revision {opts.revision} ({resolved})")
     return 0
 
 
@@ -191,30 +217,37 @@ def push(opts: Options) -> int:
     if not opts.results_dir.is_dir():
         raise SyncError(f"Results directory does not exist: {opts.results_dir}")
     token = require_token(opts.token_env)
+    expected = _read_pulled_revision(opts.results_dir) or opts.pulled_revision
+    if not COMMIT_SHA.fullmatch(expected):
+        raise SyncError(
+            f"Cannot guard push to {opts.repo_id} revision {opts.revision}: "
+            f"pulled revision {expected!r} is not a commit sha. "
+            "Pull results first or set HF_RESULTS_REVISION to the pulled commit sha."
+        )
     api = HfApi()
-    parent = None
-    if COMMIT_SHA.fullmatch(opts.pulled_revision):
-        head = api.repo_info(
-            opts.repo_id, repo_type="dataset", revision=opts.revision, token=token
-        ).sha
-        if not head.startswith(opts.pulled_revision):
-            raise SyncError(
-                f"{opts.repo_id} revision {opts.revision} is at {head}, "
-                f"but the results were pulled from {opts.pulled_revision}. "
-                f"Pull {head}, rerun, and pin {head} before pushing."
-            )
-        parent = head
-    api.upload_folder(
+    head = api.repo_info(
+        opts.repo_id, repo_type="dataset", revision=opts.revision, token=token
+    ).sha
+    if not head or not head.startswith(expected):
+        raise SyncError(
+            f"{opts.repo_id} revision {opts.revision} is at {head}, "
+            f"but the results were pulled from {expected}. "
+            f"Pull {opts.revision} ({head}) and rerun before pushing."
+        )
+    commit = api.upload_folder(
         repo_id=opts.repo_id,
         repo_type="dataset",
         folder_path=opts.results_dir,
         path_in_repo=opts.path_in_repo or None,
         revision=opts.revision,
-        parent_commit=parent,
+        parent_commit=head,
         token=token,
         commit_message="Update asv results",
         ignore_patterns=["**/.cache/**", "**/.git/**", "**/__pycache__/**", "**/*.pyc"],
     )
+    oid = getattr(commit, "oid", None)
+    if isinstance(oid, str) and COMMIT_SHA.fullmatch(oid):
+        _write_pulled_revision(opts.results_dir, oid)
     print(f"pushed {len(files)} files to {opts.repo_id} revision {opts.revision}")
     return 0
 
