@@ -35,7 +35,7 @@
     },
     "benchmark_dir": "benchmarks",
     "env_dir": "asv_outputs/env",
-    "results_dir": "asv_outputs/results",
+    "results_dir": "asv_outputs/results/body",
     "html_dir": "asv_outputs/html",
     "build_cache_size": 2,
     "install_timeout": 3600,

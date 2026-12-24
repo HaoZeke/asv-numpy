@@ -24,6 +24,9 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+# asv.conf.json sends a plain asv run into the body directory.
+# The stored whole-process rows stay in this parent directory.
+STORED_RESULTS = ROOT / "asv_outputs" / "results"
 BASELINES = ROOT / "baselines.json"
 _SAMPLE_COLUMNS = {
     "stats_ci_99_a",
@@ -534,9 +537,7 @@ def _publish(args: argparse.Namespace) -> int:
     html_dir = args.html_dir
     baselines = load_baselines(args.baselines)
     conf = _read_json(ROOT / "asv.conf.json")
-    results_dir = args.results_dir or (
-        ROOT / conf.get("results_dir", "asv_outputs/results")
-    )
+    results_dir = args.results_dir or STORED_RESULTS
     if not results_dir.is_dir():
         print("No stored results were found. The site has no Cachegrind series.")
         write_empty_site(html_dir, conf)

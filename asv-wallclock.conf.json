@@ -1,0 +1,43 @@
+{
+    "version": 1,
+    "project": "numpy",
+    "project_url": "https://numpy.org/",
+    "repo": "numpy",
+    "repo_subdir": "",
+    "branches": ["main"],
+    "dvcs": "git",
+    "environment_type": "virtualenv",
+    "pythons": ["3.12"],
+    "show_commit_url": "https://github.com/numpy/numpy/commit/",
+    "build_command": [
+        "python -m build --wheel -o {build_cache_dir} {build_dir}"
+    ],
+    "install_command": [
+        "in-dir={env_dir} python -m pip install {wheel_file} --force-reinstall",
+        "in-dir={env_dir} python {conf_dir}/scripts/install_measure_plugins.py"
+    ],
+    "matrix": {
+        "req": {
+            "Cython": [""],
+            "build": [""],
+            "packaging": [""]
+        },
+        "env": {
+            "CC": ["gcc"],
+            "CXX": ["g++"]
+        },
+        "env_nobuild": {
+            "OPENBLAS_NUM_THREADS": ["1"],
+            "OMP_NUM_THREADS": ["1"],
+            "MKL_NUM_THREADS": ["1"],
+            "NUMEXPR_NUM_THREADS": ["1"]
+        }
+    },
+    "benchmark_dir": "benchmarks",
+    "env_dir": "asv_outputs/env",
+    "results_dir": "asv_outputs/wallclock",
+    "html_dir": "asv_outputs/html",
+    "build_cache_size": 2,
+    "install_timeout": 3600,
+    "default_benchmark_timeout": 600
+}

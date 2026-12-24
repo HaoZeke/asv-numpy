@@ -83,9 +83,13 @@ python3 scripts/sync_results.py push --dry-run
 
 Set ~ASV_NUMPY_METRIC=wallclock~ to run wall clock timings instead of
 Cachegrind counts.
+~asv-wallclock.conf.json~ writes those timings under ~asv_outputs/wallclock~.
+That directory is apart from the body results.
 
 #+begin_src bash
-ASV_NUMPY_METRIC=wallclock asv run -b 'time_array_1$' HEAD^!
+mkdir -p asv_outputs/wallclock
+ASV_NUMPY_METRIC=wallclock asv --config asv-wallclock.conf.json run \
+  -b 'time_array_1$' HEAD^!
 #+end_src
 
 * Workload counts
@@ -99,6 +103,8 @@ that region.
 The installer builds the library.
 Body-only measurements are stored under ~asv_outputs/results/body~.
 ~asv-body.conf.json~ selects that directory.
+~asv.conf.json~ selects that same directory.
+A plain ~asv run~ writes into that body directory.
 Each finished body-only count is recorded beside its result file in
 ~<result>.body-scope.json~.
 The publisher reads that directory on a normal publish.
@@ -113,8 +119,7 @@ Measure it on the host that stored those results.
 The command refuses a blank machine name.
 It writes a baseline only when that machine is the stored result's
 machine.
-Unlike a baseline from the storing host, a baseline from another host is
-not comparable.
+A baseline from another host is not comparable.
 
 #+begin_src bash
 python3 scripts/measure_baselines.py --commit <commit> --machine cachegrind
@@ -189,7 +194,9 @@ awk '{print $2}' subsets/tag_commits.txt | tail -n 20 > revs.txt
 mkdir -p asv_outputs/results/body
 export ASV_NUMPY_RESULTS_DIR="$PWD/asv_outputs/results/body"
 export ASV_NUMPY_MACHINE=cachegrind
-asv --config asv-body.conf.json run --machine cachegrind -k HASHFILE:revs.txt
+asv --config asv-body.conf.json machine --yes --machine cachegrind
+asv --config asv-body.conf.json run --machine cachegrind \
+  -k HASHFILE:revs.txt
 #+end_src
 
 * License
