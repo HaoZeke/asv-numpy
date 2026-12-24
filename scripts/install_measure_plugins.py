@@ -12,11 +12,16 @@ benchmarks still run.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 KIT_ENV = "ASV_HPC_KIT_SPEC"
 VALGRIND_ENV = "ASV_BENCH_VALGRIND_SPEC"
+ROOT = Path(__file__).resolve().parents[1]
+REGION_SOURCE = ROOT / "benchmarks" / "cachegrind_region.c"
+REGION_LIBRARY = ROOT / "benchmarks" / "libcachegrind_region.so"
 
 
 class SpecError(Exception):
@@ -52,6 +57,27 @@ def install(specs: tuple[str, str]) -> None:
         )
 
 
+def build_region_library() -> None:
+    """Build the library that toggles Cachegrind around the benchmark body."""
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    if compiler is None:
+        raise SpecError(
+            "A C compiler is needed to build the Cachegrind region library."
+        )
+    subprocess.run(
+        [
+            compiler,
+            "-shared",
+            "-fPIC",
+            "-O2",
+            "-o",
+            str(REGION_LIBRARY),
+            str(REGION_SOURCE),
+        ],
+        check=True,
+    )
+
+
 def main() -> int:
     try:
         specs = resolve_specs()
@@ -68,6 +94,14 @@ def main() -> int:
         install(specs)
     except subprocess.CalledProcessError:
         print("pip install failed for a measurement plugin.", file=sys.stderr)
+        return 1
+    try:
+        build_region_library()
+    except (subprocess.CalledProcessError, SpecError) as exc:
+        print(
+            f"The Cachegrind region library was not built: {exc}",
+            file=sys.stderr,
+        )
         return 1
     print("Installed measurement plugins.")
     return 0

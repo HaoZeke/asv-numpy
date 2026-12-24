@@ -154,7 +154,6 @@ jobs:
           ASV_HPC_PROFILE_DIR: ${{ github.workspace }}/profile-staging
         run: |
           set -euo pipefail
-          asv publish
           python scripts/publish_site.py --html-dir asv_outputs/html --staging-dir "${ASV_HPC_PROFILE_DIR}"
 
       - name: Upload built site

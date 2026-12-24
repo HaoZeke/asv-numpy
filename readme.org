@@ -3,9 +3,10 @@
 * About
 
 This repository runs the NumPy ~asv~ benchmark suite.
-Published numbers are Valgrind Cachegrind instruction counts.
+Published numbers are Valgrind Cachegrind instruction counts of the
+benchmark body.
 Wall clock timing stays available as an option.
-Results live in a Hugging Face dataset instead of Data Version Control (DVC).
+Results live in a Hugging Face dataset, not in a data-version checkout.
 The dataset id and pinned revision live in ~results-store.json~.
 The token variable is a user option.
 
@@ -33,13 +34,13 @@ git -C numpy fetch --tags origin
 printf '%s\n' v2.4.6 v2.5.5 > revs.txt
 asv machine --yes --machine cachegrind
 asv run --machine cachegrind -b 'cachegrind_ir_time_array_1$' HASHFILE:revs.txt
-asv publish
 python3 scripts/publish_site.py --html-dir asv_outputs/html --staging-dir "$ASV_HPC_PROFILE_DIR"
 #+end_src
 
 Pull stored results before a run and push new results after.
 ~results-store.json~ pins the
-[[https://huggingface.co/datasets/HaoZeke/asv-numpy-results][HaoZeke/asv-numpy-results]] dataset and its revision.
+[[https://huggingface.co/datasets/HaoZeke/asv-numpy-results][HaoZeke/asv-numpy-results]] dataset
+and its revision.
 A pull reads that pinned revision by default and records its resolved
 commit SHA for the next push.
 Pass ~--revision main~ before measuring to build on the latest dataset
@@ -51,12 +52,13 @@ needs a token.
 A push stops when that branch has moved past the pulled commit SHA.
 A pull that fails records an incomplete state, so the next push stops
 until a pull finishes.
+However, the results of a failed pull stay unmarked.
 The snapshot is fetched into an empty directory, and the commit SHA is
 recorded after the fetch returns.
 A pull does not delete local files that the pulled commit lacks, and a
 push sends them.
 Pull into an empty results directory to match the dataset exactly.
-Counts from different hosts differ by several percent, so give each host
+Counts from different hosts differ by a few percent, so give each host
 its own machine name.
 ~cachegrind~ is the host that measured the stored results.
 
@@ -82,19 +84,55 @@ Cachegrind counts.
 ASV_NUMPY_METRIC=wallclock asv run -b 'time_array_1$' HEAD^!
 #+end_src
 
+* Workload counts
+
+A new Cachegrind measurement counts only the benchmark body.
+The measurement child loads a library built from
+~benchmarks/cachegrind_region.c~.
+It turns Cachegrind instrumentation on around the benchmark call.
+Interpreter startup, the NumPy import, and benchmark setup stay outside
+that region.
+The installer builds the library.
+Each finished body-only row is listed in
+~asv_outputs/results/body-scope-<release>.txt~.
+
+Older stored rows count the whole child.
+~baselines.json~ records a measured baseline for each such revision.
+A baseline is the same child without the benchmark call.
+Measure it on the host that stored those results.
+Unlike a baseline from the storing host, a baseline from another host is
+not comparable.
+
+#+begin_src bash
+python3 scripts/measure_baselines.py --commit <commit> --machine cachegrind
+#+end_src
+
+~scripts/publish_site.py~ subtracts that baseline from a copy of the
+results and publishes the copy.
+The stored results stay as measured.
+The site shows the results of that workload, or no series when the count
+is missing.
+When ~baselines.json~ has no baseline, whole-process rows are left off
+the site.
+The site then shows the tachyon UI and no Cachegrind series.
+A body-only row is published as the workload count.
+The site keeps only revisions that have a workload count.
+A benchmark with no measured result is left off the site.
+
 * Site
 
 Published results: [[https://haozeke.github.io/asv-numpy/][haozeke.github.io/asv-numpy]]
 
 The ~gh-pages~ branch is a normal ~asv publish~ tree with the
-[[https://github.com/HaoZeke/asv_tachyon][asv-tachyon]] static single-page application (SPA) installed on top (same ~index.json~ /
-~graphs/**~ / ~regressions.json~ data contract). No server-side app; works
-on GitHub Pages and any other static host.
+[[https://github.com/HaoZeke/asv_tachyon][asv-tachyon]] static
+single-page application (SPA) installed on top (same ~index.json~ /
+~graphs/**~ / ~regressions.json~ data contract).
+No server-side app; works on GitHub Pages and any other static host.
 
 ** Refreshing the published UI after a new ~asv publish~
 
 A workflow run on ~develop~ copies the built site onto ~gh-pages~.
-A workflow run on ~main~ leaves ~gh-pages~ unchanged.
+A run on ~main~ leaves ~gh-pages~ unchanged.
 Files an ignore rule would skip are copied with the rest of the site.
 To refresh the site by hand:
 
