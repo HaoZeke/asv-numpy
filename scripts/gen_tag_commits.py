@@ -24,7 +24,6 @@ def is_stable(tag: str) -> bool:
 
 
 def version_key(tag: str) -> tuple[int, ...]:
-    """Numeric components, with the post number last."""
     body = tag[1:]
     post = 0
     if ".post" in body:

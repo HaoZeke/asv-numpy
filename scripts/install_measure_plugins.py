@@ -20,7 +20,7 @@ VALGRIND_ENV = "ASV_BENCH_VALGRIND_SPEC"
 
 
 class SpecError(Exception):
-    """The plugin requirement strings are incomplete or invalid."""
+    pass
 
 
 def resolve_specs(

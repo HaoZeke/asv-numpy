@@ -28,8 +28,6 @@ METRIC_WALLCLOCK = "wallclock"
 METRIC_BOTH = "both"
 METRICS = (METRIC_CACHEGRIND, METRIC_WALLCLOCK, METRIC_BOTH)
 CACHEGRIND_TIMEOUT = 600
-# SearchSorted with use_sorter at 100000000 elements sorts the whole array
-# under Cachegrind. Those rows ran past 600 s and were recorded as timeouts.
 _CLASS_TIMEOUTS = {"SearchSorted": 3600}
 _SKIP_ATTRS = {"setup", "teardown", "setup_cache"}
 
@@ -222,7 +220,6 @@ _INSTANCE_DISCOVERY_ATTRS = ("params", "param_names", "skip_params", "timeout")
 
 
 def _original_init(cls: type) -> FunctionType | None:
-    """The constructor a benchmark class defines, if it defines one."""
     for base in cls.__mro__:
         if base is object:
             continue
@@ -233,14 +230,6 @@ def _original_init(cls: type) -> FunctionType | None:
 
 
 def _keep_constructor(cls: type, namespace: dict[str, object]) -> None:
-    """Keep a benchmark's constructor and the parameters it assigns.
-
-    asv discovers parameters on an instance of the exported class. A class
-    such as MatmulStrided sets params only in __init__, so dropping the
-    constructor left the exported class with no parameters. The constructor
-    is copied, and the instance-assigned discovery attributes are also put
-    on the exported class itself.
-    """
     init = _original_init(cls)
     if init is None:
         return
@@ -275,7 +264,6 @@ def _is_bench_name(name: str) -> bool:
 
 
 def _disambiguate(module_globals: dict[str, object], name: str, module: ModuleType | str) -> str:
-    """Disambiguate duplicate class names across NumPy benchmark modules."""
     if name not in module_globals:
         return name
     module_name = module if isinstance(module, str) else module.__name__

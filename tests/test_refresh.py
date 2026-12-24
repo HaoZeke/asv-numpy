@@ -1,5 +1,3 @@
-"""Focused unit tests for the benchmark refresh scripts."""
-
 from __future__ import annotations
 
 import io
@@ -10,7 +8,10 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx2
 from huggingface_hub import HfApi
+from huggingface_hub.hf_api import HfApi as HubApi
+from huggingface_hub.hf_api import RepoFile
 
 from benchmarks.cachegrind_loader import install
 from scripts import (
@@ -151,14 +152,18 @@ class TestRefresh(unittest.TestCase):
                 row.write_text("older", encoding="utf-8")
                 raise OSError("connection reset")
 
+            err = io.StringIO()
             with patch.object(sync_results, "HfApi") as api, patch.object(
                 sync_results, "snapshot_download", side_effect=partial_download
-            ), patch.dict(sync_results.os.environ, env):
+            ), patch.dict(sync_results.os.environ, env), redirect_stderr(err):
                 api.return_value.repo_info.return_value.sha = older
-                with self.assertRaises(OSError):
+                self.assertEqual(
                     sync_results.main(
                         ["pull", "--revision", older, "--results-dir", str(results_dir)]
-                    )
+                    ),
+                    2,
+                )
+            self.assertNotIn("Traceback", err.getvalue())
             self.assertEqual(
                 sync_results._read_pulled_revision(results_dir),
                 sync_results.INCOMPLETE_PULL,
@@ -183,6 +188,120 @@ class TestRefresh(unittest.TestCase):
                 )
             self.assertEqual(unpushed.read_text(encoding="utf-8"), "local")
             self.assertEqual(sync_results._read_pulled_revision(results_dir), pinned)
+
+    def test_pull_does_not_record_sha_when_the_snapshot_listing_fails(self) -> None:
+        pinned = sync_results.store_config()["revision"]
+        requested = "c" * 40
+        env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "results"
+            results.mkdir()
+            sample = results / "sample.json"
+            local = results / "local.json"
+            sample.write_text("old", encoding="utf-8")
+            local.write_text("keep", encoding="utf-8")
+            sync_results._write_pulled_revision(results, pinned)
+            err = io.StringIO()
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                HubApi,
+                "list_repo_tree",
+                side_effect=httpx2.ConnectError("tree listing failed"),
+            ), patch.dict(sync_results.os.environ, env), redirect_stderr(err):
+                api.return_value.repo_info.return_value.sha = requested
+                rc = sync_results.main(
+                    ["pull", "--revision", requested, "--results-dir", str(results)]
+                )
+            self.assertEqual(rc, 2)
+            self.assertNotIn("Traceback", err.getvalue())
+            self.assertEqual(sample.read_text(encoding="utf-8"), "old")
+            self.assertEqual(local.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(
+                sync_results._read_pulled_revision(results),
+                sync_results.INCOMPLETE_PULL,
+            )
+            with patch.object(sync_results, "HfApi") as api, patch.dict(
+                sync_results.os.environ, env
+            ), redirect_stderr(io.StringIO()):
+                api.return_value.repo_info.return_value.sha = pinned
+                rc = sync_results.main(["push", "--results-dir", str(results)])
+            self.assertEqual(rc, 2)
+            api.return_value.upload_folder.assert_not_called()
+
+    def test_pull_does_not_record_sha_when_file_metadata_fails(self) -> None:
+        pinned = sync_results.store_config()["revision"]
+        requested = "e" * 40
+        env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "results"
+            results.mkdir()
+            sample = results / "benchmarks.json"
+            local = results / "local.json"
+            sample.write_text("old", encoding="utf-8")
+            local.write_text("keep", encoding="utf-8")
+            sync_results._write_pulled_revision(results, pinned)
+
+            def listing(*args: object, **kwargs: object):
+                yield RepoFile(path="results/benchmarks.json", size=3, oid="a" * 40)
+
+            err = io.StringIO()
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                HubApi, "list_repo_tree", side_effect=listing
+            ), patch(
+                "huggingface_hub.file_download.get_hf_file_metadata",
+                side_effect=httpx2.ConnectError("metadata failed"),
+            ), patch.dict(sync_results.os.environ, env), redirect_stderr(err):
+                api.return_value.repo_info.return_value.sha = requested
+                rc = sync_results.main(
+                    ["pull", "--revision", requested, "--results-dir", str(results)]
+                )
+            self.assertEqual(rc, 2)
+            self.assertNotIn("Traceback", err.getvalue())
+            self.assertEqual(sample.read_text(encoding="utf-8"), "old")
+            self.assertEqual(local.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(
+                sync_results._read_pulled_revision(results),
+                sync_results.INCOMPLETE_PULL,
+            )
+
+    def test_pull_overlays_fetched_files_and_keeps_local_ones(self) -> None:
+        fetched = "d" * 40
+        env = {"HF_TOKEN": "", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "results"
+            results.mkdir()
+            (results / "sample.json").write_text("old", encoding="utf-8")
+            (results / "local.json").write_text("keep", encoding="utf-8")
+            seen: dict[str, Path] = {}
+
+            def fetch(**kwargs: object) -> None:
+                self.assertEqual(
+                    sync_results._read_pulled_revision(results),
+                    sync_results.INCOMPLETE_PULL,
+                )
+                local_dir = Path(str(kwargs["local_dir"]))
+                seen["local_dir"] = local_dir
+                root = local_dir / "results"
+                root.mkdir(parents=True, exist_ok=True)
+                (root / "payload.json").write_text("new", encoding="utf-8")
+                (root / "sample.json").symlink_to("payload.json")
+
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                sync_results, "snapshot_download", side_effect=fetch
+            ), patch.dict(sync_results.os.environ, env):
+                api.return_value.repo_info.return_value.sha = fetched
+                self.assertEqual(
+                    sync_results.main(
+                        ["pull", "--revision", "main", "--results-dir", str(results)]
+                    ),
+                    0,
+                )
+            self.assertNotEqual(seen["local_dir"].resolve(), results.parent.resolve())
+            sample = results / "sample.json"
+            self.assertEqual(sample.read_text(encoding="utf-8"), "new")
+            self.assertFalse(sample.is_symlink())
+            self.assertEqual((results / "payload.json").read_text(encoding="utf-8"), "new")
+            self.assertEqual((results / "local.json").read_text(encoding="utf-8"), "keep")
+            self.assertEqual(sync_results._read_pulled_revision(results), fetched)
 
     def test_upload_omits_the_pulled_revision_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

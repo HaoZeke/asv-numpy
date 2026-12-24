@@ -65,7 +65,6 @@ def child_skip_reason(stderr: str) -> str | None:
 
 
 def _repr_evaluates(param: tuple[Any, ...]) -> bool:
-    """True when the tuple's repr evaluates with only builtins."""
     try:
         literal = repr(tuple(param))
         compile(literal, "<param>", "eval")
@@ -76,15 +75,12 @@ def _repr_evaluates(param: tuple[Any, ...]) -> bool:
 
 
 class _ParamNeeds:
-    """Support bindings the child must define before it rebuilds a parameter."""
-
     def __init__(self) -> None:
         self.numpy = False
         self.argpack_module: str | None = None
 
 
 def _plain_literal(value: Any) -> str | None:
-    """Repr of a value that evaluates with builtins, or a nan or inf float."""
     if isinstance(value, float):
         if value != value:
             return "float('nan')"
@@ -110,7 +106,6 @@ def _dtype_expression(dtype: Any, needs: _ParamNeeds) -> str:
 
 
 def _encode_param_value(value: Any, needs: _ParamNeeds) -> str:
-    """Python expression that rebuilds value in the wrapper child."""
     import types
 
     if isinstance(value, types.ModuleType):
@@ -214,7 +209,6 @@ def param_statement(param: tuple[Any, ...]) -> str:
 
 
 def _adapt_skips(wrapper: ModuleType) -> None:
-    """Record a child that declines its parameters as a skipped row."""
     from asv_runner.benchmarks.mark import SkipNotImplemented
 
     base = wrapper.WrapperBenchmark
@@ -237,7 +231,6 @@ def _adapt_skips(wrapper: ModuleType) -> None:
 
 
 def _restore_run(base: type) -> None:
-    """Keep WrapperBenchmark.run a method of the wrapper class."""
     if "run" not in base.__dict__:
         def run(self: Any, *param: Any) -> float:
             proc = self.run_child(*param)
@@ -250,7 +243,6 @@ def _restore_run(base: type) -> None:
 
 
 def _adapt_params(wrapper: ModuleType) -> None:
-    """Rebuild NumPy parameters after the child imports the benchmark module."""
     original = wrapper.child_call_source
 
     def child_call_source(

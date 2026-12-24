@@ -51,6 +51,8 @@ needs a token.
 A push stops when that branch has moved past the pulled commit SHA.
 A pull that fails records an incomplete state, so the next push stops
 until a pull finishes.
+The snapshot is fetched into an empty directory, and the commit SHA is
+recorded after the fetch returns.
 A pull does not delete local files that the pulled commit lacks, and a
 push sends them.
 Pull into an empty results directory to match the dataset exactly.

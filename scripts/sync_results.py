@@ -12,7 +12,9 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,13 +49,11 @@ def store_config() -> dict[str, str]:
 
 
 class SyncError(Exception):
-    """The sync cannot run with the options it was given."""
+    pass
 
 
 @dataclass(frozen=True)
 class Options:
-    """Resolved user options for one sync."""
-
     action: str
     repo_id: str
     revision: str
@@ -65,7 +65,6 @@ class Options:
 
 
 def iter_result_files(root: Path) -> list[Path]:
-    """Files that a push would send."""
     if not root.is_dir():
         return []
     files: list[Path] = []
@@ -160,7 +159,6 @@ def options_from_args(argv: list[str] | None = None) -> Options:
 
 
 def optional_token(token_env: str) -> str | None:
-    """Return the token if set, otherwise None."""
     token = os.environ.get(token_env, "").strip()
     return token or None
 
@@ -198,8 +196,38 @@ def _write_pulled_revision(results_dir: Path, revision: str) -> None:
     path.write_text(f"{revision}\n", encoding="utf-8")
 
 
+def _copy_fetched_file(path: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".fetch-", dir=target.parent)
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        shutil.copyfile(path, temporary)
+        os.replace(temporary, target)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _overlay_files(source: Path, dest: Path) -> None:
+    if not source.is_dir():
+        return
+    for path in sorted(source.rglob("*")):
+        rel = path.relative_to(source)
+        if any(part in SKIP_PARTS for part in rel.parts):
+            continue
+        target = dest / rel
+        if path.is_dir() and not path.is_symlink():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        if path.is_symlink() and path.is_dir():
+            continue
+        if not path.is_file() and not path.is_symlink():
+            continue
+        _copy_fetched_file(path, target)
+
+
 def pull(opts: Options) -> int:
-    local_dir = opts.results_dir.parent if opts.path_in_repo else opts.results_dir
     if opts.dry_run:
         print(f"dry-run pull {opts.repo_id} revision {opts.revision} into {opts.results_dir}")
         return 0
@@ -213,14 +241,24 @@ def pull(opts: Options) -> int:
             f"Could not resolve {opts.repo_id} revision {opts.revision} to a commit sha."
         )
     _mark_pull_incomplete(opts.results_dir)
-    snapshot_download(
-        repo_id=opts.repo_id,
-        repo_type="dataset",
-        revision=resolved,
-        local_dir=str(local_dir),
-        allow_patterns=allow,
-        token=token,
-    )
+    # huggingface_hub returns a non-empty local_dir unchanged when the tree
+    # listing fails. An empty directory makes that failure raise.
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot_download(
+                repo_id=opts.repo_id,
+                repo_type="dataset",
+                revision=resolved,
+                local_dir=tmp,
+                allow_patterns=allow,
+                token=token,
+            )
+            source = Path(tmp) / opts.path_in_repo if opts.path_in_repo else Path(tmp)
+            _overlay_files(source, opts.results_dir)
+    except Exception as exc:
+        raise SyncError(
+            f"Pull of {opts.repo_id} revision {resolved} did not finish: {exc}"
+        ) from exc
     _write_pulled_revision(opts.results_dir, resolved)
     print(f"pulled {opts.repo_id} revision {opts.revision} ({resolved})")
     return 0

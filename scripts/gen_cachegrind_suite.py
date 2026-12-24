@@ -10,7 +10,6 @@ DEFAULT_PREFIXES = ("cachegrind_ir_",)
 
 
 def render_suite(prefixes: tuple[str, ...] = DEFAULT_PREFIXES) -> str:
-    """Render the generated benchmark re-export module."""
     prefix_tuple = repr(tuple(prefixes))
     return f'''"""Re-export NumPy benchmarks under Cachegrind names.
 
