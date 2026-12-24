@@ -1,14 +1,15 @@
 """Pull and push asv result files for a Hugging Face dataset.
 
-The dataset id, revision, and token variable name come from CLI flags or
-environment variables.
-Nothing in this file hard-codes a repository, revision, or token.
+The dataset id and pinned revision default to results-store.json.
+CLI flags and environment variables override those defaults.
+Nothing in this file holds a token.
 Pull works without a token for public datasets; push requires a token.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from dataclasses import dataclass
@@ -20,6 +21,15 @@ SKIP_PARTS = frozenset({".cache", ".git", "__pycache__"})
 DEFAULT_RESULTS = Path("asv_outputs/results")
 DEFAULT_PATH = "results"
 DEFAULT_TOKEN_ENV = "HF_TOKEN"
+STORE_CONFIG = Path(__file__).resolve().parents[1] / "results-store.json"
+
+
+def store_config() -> dict[str, str]:
+    """The pinned dataset id and revisions from results-store.json."""
+    if not STORE_CONFIG.is_file():
+        return {}
+    data = json.loads(STORE_CONFIG.read_text(encoding="utf-8"))
+    return {str(k): str(v) for k, v in data.items()}
 
 
 class SyncError(Exception):
@@ -95,14 +105,24 @@ def build_parser() -> argparse.ArgumentParser:
 
 def options_from_args(argv: list[str] | None = None) -> Options:
     args = build_parser().parse_args(argv)
-    repo_id = _env_or_flag(args.repo_id, "HF_RESULTS_REPO_ID")
-    revision = _env_or_flag(args.revision, "HF_RESULTS_REVISION")
+    pinned = store_config()
+    repo_id = _env_or_flag(args.repo_id, "HF_RESULTS_REPO_ID") or pinned.get("repo_id", "")
+    if args.action == "push":
+        revision = (
+            _env_or_flag(args.revision, "HF_RESULTS_PUSH_REVISION")
+            or pinned.get("push_revision", "")
+        )
+    else:
+        revision = (
+            _env_or_flag(args.revision, "HF_RESULTS_REVISION")
+            or pinned.get("revision", "")
+        )
     token_env = _env_or_flag(args.token_env, "HF_RESULTS_TOKEN_ENV") or DEFAULT_TOKEN_ENV
     results = args.results_dir or _path_env("HF_RESULTS_DIR", DEFAULT_RESULTS)
     path_in_repo = (
         args.path_in_repo
         if args.path_in_repo is not None
-        else os.environ.get("HF_RESULTS_PATH", DEFAULT_PATH)
+        else os.environ.get("HF_RESULTS_PATH", pinned.get("path_in_repo", DEFAULT_PATH))
     ).strip("/")
     missing = []
     if not repo_id:

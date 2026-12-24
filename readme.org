@@ -5,8 +5,9 @@
 This repository runs the NumPy ~asv~ benchmark suite.
 Published numbers are Valgrind Cachegrind instruction counts.
 Wall clock timing stays available as an option.
-Results live in a Hugging Face dataset instead of DVC.
-The dataset id and token variable are user options.
+Results live in a Hugging Face dataset instead of Data Version Control (DVC).
+The dataset id and pinned revision live in ~results-store.json~.
+The token variable is a user option.
 
 * Usage
 
@@ -37,14 +38,19 @@ python3 scripts/publish_site.py --html-dir asv_outputs/html --staging-dir "$ASV_
 #+end_src
 
 Pull stored results before a run and push new results after.
+~results-store.json~ pins the
+[[https://huggingface.co/datasets/HaoZeke/asv-numpy-results][HaoZeke/asv-numpy-results]] dataset and its revision.
+A pull reads that pinned revision.
+A push writes to the dataset branch named in ~results-store.json~ and
+needs a token.
 
 #+begin_src bash
-export HF_RESULTS_REPO_ID="owner/dataset"
-export HF_RESULTS_REVISION="main"
 export HF_RESULTS_TOKEN_ENV="HF_TOKEN"
 python3 scripts/sync_results.py pull
 python3 scripts/sync_results.py push
 #+end_src
+
+Rows that have not been measured stay null in the result files.
 
 Pass ~--dry-run~ to print the sync plan locally.
 
@@ -65,7 +71,7 @@ ASV_NUMPY_METRIC=wallclock asv run -b 'time_array_1$' HEAD^!
 Published results: [[https://haozeke.github.io/asv-numpy/][haozeke.github.io/asv-numpy]]
 
 The ~gh-pages~ branch is a normal ~asv publish~ tree with the
-[[https://github.com/HaoZeke/asv_tachyon][asv-tachyon]] static SPA installed on top (same ~index.json~ /
+[[https://github.com/HaoZeke/asv_tachyon][asv-tachyon]] static single-page application (SPA) installed on top (same ~index.json~ /
 ~graphs/**~ / ~regressions.json~ data contract). No server-side app; works
 on GitHub Pages and any other static host.
 
@@ -113,4 +119,4 @@ asv run --machine cachegrind -k HASHFILE:revs.txt
 
 * License
 
-MIT.
+See the ~LICENSE~ file.

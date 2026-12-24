@@ -18,6 +18,8 @@ import sys
 from pathlib import Path
 from types import FunctionType, ModuleType
 
+from .cachegrind_wrapper import adapt_installed_wrapper
+
 PACKAGE = "numpy_bench_src"
 TIMED_PREFIXES = ("time_", "peakmem_", "track_", "mem_")
 DEFAULT_COUNT_PREFIXES = ("cachegrind_ir_",)
@@ -26,6 +28,9 @@ METRIC_WALLCLOCK = "wallclock"
 METRIC_BOTH = "both"
 METRICS = (METRIC_CACHEGRIND, METRIC_WALLCLOCK, METRIC_BOTH)
 CACHEGRIND_TIMEOUT = 600
+# SearchSorted with use_sorter at 100000000 elements sorts the whole array
+# under Cachegrind. Those rows ran past 600 s and were recorded as timeouts.
+_CLASS_TIMEOUTS = {"SearchSorted": 3600}
 _SKIP_ATTRS = {"setup", "teardown", "setup_cache"}
 
 
@@ -37,6 +42,8 @@ def install(
 ) -> None:
     """Export benchmarks from source_root/numpy_bench_src into globals."""
     chosen = _metric(metric)
+    if chosen != METRIC_WALLCLOCK:
+        adapt_installed_wrapper()
     link = _package_link(Path(source_root))
     package = _load_package(link)
     for module in _iter_modules(package):
@@ -127,7 +134,8 @@ def _export_class(
     if not want_cachegrind:
         return
     namespace: dict[str, object] = _plain_attrs(cls)
-    namespace["timeout"] = _timeout(namespace.get("timeout"))
+    _keep_constructor(cls, namespace)
+    namespace["timeout"] = _timeout(namespace.get("timeout"), cls)
     namespace["rounds"] = 1
     for prefix in count_prefixes:
         for name, descriptor in methods:
@@ -210,12 +218,56 @@ def _plain_attrs(cls: type) -> dict[str, object]:
     return attrs
 
 
-def _timeout(current: object) -> int:
+_INSTANCE_DISCOVERY_ATTRS = ("params", "param_names", "skip_params", "timeout")
+
+
+def _original_init(cls: type) -> FunctionType | None:
+    """The constructor a benchmark class defines, if it defines one."""
+    for base in cls.__mro__:
+        if base is object:
+            continue
+        init = base.__dict__.get("__init__")
+        if init is not None:
+            return init if isinstance(init, FunctionType) else None
+    return None
+
+
+def _keep_constructor(cls: type, namespace: dict[str, object]) -> None:
+    """Keep a benchmark's constructor and the parameters it assigns.
+
+    asv discovers parameters on an instance of the exported class. A class
+    such as MatmulStrided sets params only in __init__, so dropping the
+    constructor left the exported class with no parameters. The constructor
+    is copied, and the instance-assigned discovery attributes are also put
+    on the exported class itself.
+    """
+    init = _original_init(cls)
+    if init is None:
+        return
+    try:
+        inspect.signature(init).bind(None)
+    except (TypeError, ValueError):
+        return
+    namespace["__init__"] = init
+    try:
+        probe = cls()
+    except Exception:
+        return
+    assigned = vars(probe)
+    for attr in _INSTANCE_DISCOVERY_ATTRS:
+        if attr in assigned:
+            namespace[attr] = assigned[attr]
+
+
+def _timeout(current: object, cls: type | None = None) -> int:
     try:
         value = int(current) if current is not None else 0
     except (TypeError, ValueError):
         value = 0
-    return max(value, CACHEGRIND_TIMEOUT)
+    floor = CACHEGRIND_TIMEOUT
+    if cls is not None:
+        floor = max(floor, _CLASS_TIMEOUTS.get(cls.__name__, 0))
+    return max(value, floor)
 
 
 def _is_bench_name(name: str) -> bool:

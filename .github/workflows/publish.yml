@@ -14,6 +14,7 @@ on:
   push:
     branches:
       - main
+      - develop
 
 permissions:
   contents: read
@@ -70,26 +71,31 @@ jobs:
         env:
           ASV_HPC_KIT_SPEC: ${{ secrets.ASV_HPC_KIT_SPEC }}
           ASV_BENCH_VALGRIND_SPEC: ${{ secrets.ASV_BENCH_VALGRIND_SPEC }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
+          if [ -n "${HF_TOKEN}" ]; then
+            echo "ASV_NUMPY_CAN_PUSH=1" >> "${GITHUB_ENV}"
+          fi
           python -m pip install -r requirements.txt
           if [ -z "${ASV_HPC_KIT_SPEC}" ] || [ -z "${ASV_BENCH_VALGRIND_SPEC}" ]; then
-            echo "Set ASV_HPC_KIT_SPEC and ASV_BENCH_VALGRIND_SPEC before running." >&2
-            exit 1
+            echo "Measurement plugins are not configured. Stored results are published as they are."
+            exit 0
           fi
           python scripts/install_measure_plugins.py
+          echo "ASV_NUMPY_MEASURE=1" >> "${GITHUB_ENV}"
 
       - name: Pull stored results
-        if: ${{ vars.HF_RESULTS_REPO_ID != '' }}
         env:
           HF_RESULTS_REPO_ID: ${{ vars.HF_RESULTS_REPO_ID }}
-          HF_RESULTS_REVISION: ${{ vars.HF_RESULTS_REVISION || 'main' }}
+          HF_RESULTS_REVISION: ${{ vars.HF_RESULTS_REVISION }}
           HF_RESULTS_TOKEN_ENV: HF_TOKEN
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python scripts/sync_results.py pull
 
       - name: Run Cachegrind benchmarks
+        if: ${{ env.ASV_NUMPY_MEASURE == '1' }}
         env:
           ASV_HPC_KIT_SPEC: ${{ secrets.ASV_HPC_KIT_SPEC }}
           ASV_BENCH_VALGRIND_SPEC: ${{ secrets.ASV_BENCH_VALGRIND_SPEC }}
@@ -122,10 +128,10 @@ jobs:
           asv run --machine cachegrind --show-stderr -b "${BENCH_REGEX}" "HASHFILE:${commits_file}"
 
       - name: Push new results
-        if: ${{ vars.HF_RESULTS_REPO_ID != '' }}
+        if: ${{ env.ASV_NUMPY_MEASURE == '1' && env.ASV_NUMPY_CAN_PUSH == '1' }}
         env:
           HF_RESULTS_REPO_ID: ${{ vars.HF_RESULTS_REPO_ID }}
-          HF_RESULTS_REVISION: ${{ vars.HF_RESULTS_REVISION || 'main' }}
+          HF_RESULTS_PUSH_REVISION: main
           HF_RESULTS_TOKEN_ENV: HF_TOKEN
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python scripts/sync_results.py push
