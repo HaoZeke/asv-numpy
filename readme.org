@@ -93,8 +93,13 @@ on GitHub Pages and any other static host.
 
 ** Refreshing the published UI after a new ~asv publish~
 
+A workflow run on ~develop~ copies the built site onto ~gh-pages~.
+A workflow run on ~main~ leaves ~gh-pages~ unchanged.
+Files an ignore rule would skip are copied with the rest of the site.
+To refresh the site by hand:
+
 #+begin_src bash
-pip install -U asv-tachyon
+pip install asv-tachyon==0.5.8
 # after asv publish into html_dir (or after dvc checkout of published outputs)
 asv-tachyon install path/to/html_dir
 python -c 'from pathlib import Path; p = Path("path/to/html_dir/index.html"); s = "<script defer src=\"https://antics-api.turtletech.us/antics.js\" data-token=\"b8ff45cebec74300a73543033d185c9d\"></script>"; t = p.read_text(); s in t or p.write_text(t.replace("</head>", f"    {s}\n  </head>", 1))'
@@ -107,7 +112,7 @@ Or from a checkout of ~gh-pages~:
 git checkout gh-pages
 asv-tachyon install .
 python -c 'from pathlib import Path; p = Path("index.html"); s = "<script defer src=\"https://antics-api.turtletech.us/antics.js\" data-token=\"b8ff45cebec74300a73543033d185c9d\"></script>"; t = p.read_text(); s in t or p.write_text(t.replace("</head>", f"    {s}\n  </head>", 1))'
-git add -A && git commit -m "ENH: refresh asv-tachyon UI" && git push origin gh-pages
+git add --all --force && git commit -m "ENH: refresh asv-tachyon UI" && git push origin gh-pages
 #+end_src
 
 * Contributing

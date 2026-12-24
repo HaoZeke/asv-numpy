@@ -29,10 +29,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -51,13 +51,13 @@ jobs:
       contents: read
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           submodules: true
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -156,3 +156,32 @@ jobs:
           set -euo pipefail
           asv publish
           python scripts/publish_site.py --html-dir asv_outputs/html --staging-dir "${ASV_HPC_PROFILE_DIR}"
+
+      - name: Upload built site
+        if: ${{ github.ref == 'refs/heads/develop' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: benchmark-site
+          path: asv_outputs/html
+          include-hidden-files: true
+          if-no-files-found: error
+
+  deploy:
+    needs: benchmark
+    if: ${{ github.ref == 'refs/heads/develop' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Download built site
+        uses: actions/download-artifact@v7
+        with:
+          name: benchmark-site
+          path: asv_outputs/html
+
+      - name: Deploy site to gh-pages
+        run: bash scripts/publish_gh_pages.sh asv_outputs/html
