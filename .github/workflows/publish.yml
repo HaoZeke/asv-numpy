@@ -135,9 +135,21 @@ jobs:
           else
             git -C numpy rev-parse HEAD > "${commits_file}"
           fi
-          asv machine --yes --machine github-actions --os Linux --arch x86_64 \
+          body_conf="${RUNNER_TEMP}/asv-body.conf.json"
+          mkdir -p asv_outputs/results/body
+          python - "${body_conf}" <<'PY'
+          import json
+          import pathlib
+          import sys
+          conf = json.loads(pathlib.Path("asv.conf.json").read_text())
+          conf["results_dir"] = str(pathlib.Path("asv_outputs/results/body").resolve())
+          pathlib.Path(sys.argv[1]).write_text(json.dumps(conf, indent=2) + "\n")
+          PY
+          export ASV_NUMPY_RESULTS_DIR="${PWD}/asv_outputs/results/body"
+          export ASV_NUMPY_MACHINE=github-actions
+          asv --config "${body_conf}" machine --yes --machine github-actions --os Linux --arch x86_64 \
             --cpu generic --ram 16GB --num_cpu 4
-          asv run --machine github-actions --show-stderr -b "${BENCH_REGEX}" "HASHFILE:${commits_file}"
+          asv --config "${body_conf}" run --machine github-actions --show-stderr -b "${BENCH_REGEX}" "HASHFILE:${commits_file}"
 
       - name: Push new results
         if: ${{ env.ASV_NUMPY_MEASURE == '1' && env.ASV_NUMPY_CAN_PUSH == '1' && github.event_name == 'workflow_dispatch' }}

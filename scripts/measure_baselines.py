@@ -33,10 +33,18 @@ def _has_value(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _skip_stored_result(path: Path) -> bool:
+    if path.name in {"machine.json", "benchmarks.json"}:
+        return True
+    if path.name.endswith(".body-scope.json"):
+        return True
+    return "body" in path.parts
+
+
 def _stored_names(results: Path, commit: str) -> list[str]:
     names: set[str] = set()
     for path in sorted(results.rglob("*.json")):
-        if path.name in {"machine.json", "benchmarks.json"}:
+        if _skip_stored_result(path):
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
         if not str(data.get("commit_hash", "")).startswith(commit):
@@ -71,7 +79,7 @@ def _literal(text: Any) -> Any:
 
 def _params(results: Path, commit: str, name: str) -> list[tuple[Any, ...]]:
     for path in sorted(results.rglob("*.json")):
-        if path.name in {"machine.json", "benchmarks.json"}:
+        if _skip_stored_result(path):
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
         if not str(data.get("commit_hash", "")).startswith(commit):
@@ -124,9 +132,23 @@ def count_child(python: str, source: str, work: Path) -> float:
     raise RuntimeError("Cachegrind reported no instruction count.")
 
 
+def _stored_machines(results: Path, commit: str) -> set[str]:
+    found: set[str] = set()
+    for path in sorted(results.rglob("*.json")):
+        if _skip_stored_result(path):
+            continue
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        if str(stored.get("commit_hash", "")) != commit:
+            continue
+        machine = str(stored.get("params", {}).get("machine", ""))
+        if machine:
+            found.add(machine)
+    return found
+
+
 def _stored_commit(results: Path, commit: str) -> str:
     for path in sorted(results.rglob("*.json")):
-        if path.name in {"machine.json", "benchmarks.json"}:
+        if _skip_stored_result(path):
             continue
         stored = json.loads(path.read_text(encoding="utf-8"))
         full = str(stored.get("commit_hash", ""))
@@ -146,14 +168,22 @@ def main(argv: list[str] | None = None) -> int:
         default=ROOT / "asv_outputs" / "results",
     )
     parser.add_argument("--out", type=Path, default=BASELINES)
-    parser.add_argument("--benchmark", action="append", default=[])
+    parser.add_argument("--benchmark", action="append", default=None)
     args = parser.parse_args(argv)
+    machine = str(args.machine).strip()
+    if not machine:
+        raise SystemExit("A blank machine is refused.")
     sys.path.insert(0, str(ROOT))
     from benchmarks.cachegrind_wrapper import child_source_without_body
 
     names = args.benchmark or _stored_names(args.results_dir, args.commit)
     if not names:
         raise SystemExit(f"No stored Cachegrind rows for {args.commit}.")
+    commit = _stored_commit(args.results_dir, args.commit)
+    machines = _stored_machines(args.results_dir, commit)
+    if machines != {machine}:
+        stored_on = ", ".join(sorted(machines)) or "no machine"
+        raise SystemExit(f"Stored results for {commit[:8]} are on {stored_on}.")
     measured: dict[str, Any] = {}
     with tempfile.TemporaryDirectory(prefix="asv-numpy-baseline-") as raw:
         work = Path(raw)
@@ -179,10 +209,9 @@ def main(argv: list[str] | None = None) -> int:
         text=True,
         check=True,
     ).stdout.strip()
-    commit = _stored_commit(args.results_dir, args.commit)
     data["revisions"][commit] = {
         "mode": "whole-process",
-        "machine": args.machine,
+        "machine": machine,
         "numpy": release,
         "benchmarks": measured,
     }

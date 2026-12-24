@@ -1,8 +1,4 @@
-/* Cachegrind instrumentation switches for the measurement child.
- *
- * The child calls these around the benchmark body.
- * Outside Valgrind the client requests are no-ops.
- * Start does not clear instructions already counted, so the child
+/* Start does not clear instructions already counted, so the child
  * must be launched with --instr-at-start=no.
  */
 

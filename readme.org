@@ -50,9 +50,9 @@ measurement run and pulls the pinned revision when it only publishes.
 A push writes to the dataset branch named in ~results-store.json~ and
 needs a token.
 A push stops when that branch has moved past the pulled commit SHA.
-A pull that fails records an incomplete state, so the next push stops
-until a pull finishes.
-However, the results of a failed pull stay unmarked.
+A pull marks the results incomplete before it downloads them.
+A pull that fails leaves that mark, so the next push stops until a pull
+finishes.
 The snapshot is fetched into an empty directory, and the commit SHA is
 recorded after the fetch returns.
 A pull does not delete local files that the pulled commit lacks, and a
@@ -93,13 +93,21 @@ It turns Cachegrind instrumentation on around the benchmark call.
 Interpreter startup, the NumPy import, and benchmark setup stay outside
 that region.
 The installer builds the library.
-Each finished body-only row is listed in
-~asv_outputs/results/body-scope-<release>.txt~.
+Body-only measurements are stored under ~asv_outputs/results/body~.
+Each finished body-only count is recorded beside its result file in
+~<result>.body-scope.json~.
+The publisher reads that directory on a normal publish.
+It keeps a body-only row only when that record lists the same count.
+It copies the kept row over the stored row of the same machine.
+A record beside a stored whole-process row does not publish that row.
 
 Older stored rows count the whole child.
 ~baselines.json~ records a measured baseline for each such revision.
 A baseline is the same child without the benchmark call.
 Measure it on the host that stored those results.
+The command refuses a blank machine name.
+It writes a baseline only when that machine is the stored result's
+machine.
 Unlike a baseline from the storing host, a baseline from another host is
 not comparable.
 

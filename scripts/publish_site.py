@@ -103,77 +103,159 @@ def _result_files(results_dir: Path) -> list[Path]:
     if not results_dir.is_dir():
         return files
     for path in sorted(results_dir.rglob("*.json")):
-        if path.name in _SKIP_RESULT_NAMES:
+        if path.name in _SKIP_RESULT_NAMES or path.name.endswith(".body-scope.json"):
             continue
         files.append(path)
     return files
 
 
-def _numpy_tags() -> dict[str, str]:
-    """Map each NumPy tag name without its leading v to its commit."""
-    if not (ROOT / "numpy" / ".git").exists():
-        return {}
-    proc = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(ROOT / "numpy"),
-            "for-each-ref",
-            "--format=%(refname:short) %(objectname) %(*objectname)",
-            "refs/tags",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    tags: dict[str, str] = {}
-    if proc.returncode != 0:
-        return tags
-    for line in proc.stdout.splitlines():
-        parts = line.split()
-        if len(parts) < 2:
+def _recorded_counts(values: Any) -> list[float]:
+    if not isinstance(values, list):
+        return []
+    found: list[float] = []
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
             continue
-        tag = parts[0]
-        commit = parts[2] if len(parts) == 3 else parts[1]
-        tags[tag[1:] if tag.startswith("v") else tag] = commit
-    return tags
-
-
-def _same_commit(left: str, right: str) -> bool:
-    if not left or not right:
-        return False
-    if left == right:
-        return True
-    shorter, longer = (left, right) if len(left) < len(right) else (right, left)
-    if len(shorter) < 7:
-        return False
-    if any(char not in "0123456789abcdef" for char in shorter.lower()):
-        return False
-    return longer.startswith(shorter)
-
-
-def _body_scopes(results_dir: Path) -> dict[str, set[str]]:
-    scopes: dict[str, set[str]] = {}
-    if not results_dir.is_dir():
-        return scopes
-    for path in results_dir.rglob("body-scope-*.txt"):
-        release = path.name[len("body-scope-") : -len(".txt")]
-        scopes.setdefault(release, set()).update(
-            line.strip()
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        )
-    return scopes
-
-
-def _body_only_for(commit: str, scopes: dict[str, set[str]]) -> set[str]:
-    tags = _numpy_tags()
-    found: set[str] = set()
-    for key, names in scopes.items():
-        tagged = tags.get(key, "")
-        if _same_commit(key, commit) or _same_commit(tagged, commit):
-            found |= names
+        if not math.isfinite(item):
+            continue
+        found.append(float(item))
     return found
+
+
+def _body_scope(path: Path, data: dict[str, Any]) -> dict[str, list[float]]:
+    """Counts recorded beside this result file for its commit and env."""
+    sidecar = path.with_name(path.stem + ".body-scope.json")
+    if not sidecar.is_file():
+        return {}
+    recorded = _read_json(sidecar)
+    if not isinstance(recorded, dict):
+        return {}
+    if str(recorded.get("commit_hash", "")) != str(data.get("commit_hash", "")):
+        return {}
+    if str(recorded.get("env_name", "")) != str(data.get("env_name", "")):
+        return {}
+    rows = recorded.get("results", {})
+    if not isinstance(rows, dict):
+        return {}
+    found: dict[str, list[float]] = {}
+    for name, values in rows.items():
+        counts = _recorded_counts(values)
+        if counts:
+            found[str(name)] = counts
+    return found
+
+
+def _body_only_row(row: Any, recorded: list[float] | None) -> bool:
+    if not recorded or not isinstance(row, list) or not row:
+        return False
+    values = _numbers(row[0])
+    if not values:
+        return False
+    return all(any(value == item for item in recorded) for value in values)
+
+
+def _machine_name(data: dict[str, Any]) -> str:
+    params = data.get("params", {})
+    if not isinstance(params, dict):
+        return ""
+    return str(params.get("machine", "")).strip()
+
+
+def _proven_body_rows(
+    path: Path, data: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, list[float]]]:
+    if not _machine_name(data):
+        return {}, {}
+    recorded = _body_scope(path, data)
+    rows = data.get("results", {})
+    if not isinstance(rows, dict):
+        return {}, {}
+    proven_rows: dict[str, Any] = {}
+    proven_counts: dict[str, list[float]] = {}
+    for name, row in rows.items():
+        counts = recorded.get(str(name))
+        if "cachegrind_" not in str(name) or not _body_only_row(row, counts):
+            continue
+        proven_rows[str(name)] = row
+        proven_counts[str(name)] = list(counts or [])
+    return proven_rows, proven_counts
+
+
+def _same_stored_result(stored: dict[str, Any], body: dict[str, Any]) -> bool:
+    if str(stored.get("commit_hash", "")) != str(body.get("commit_hash", "")):
+        return False
+    if str(stored.get("env_name", "")) != str(body.get("env_name", "")):
+        return False
+    stored_machine = _machine_name(stored)
+    body_machine = _machine_name(body)
+    return bool(stored_machine) and stored_machine == body_machine
+
+
+def _merge_benchmarks(body_benches: Path, staged_benches: Path) -> None:
+    if not body_benches.is_file():
+        return
+    if not staged_benches.is_file():
+        shutil.copy2(body_benches, staged_benches)
+        return
+    benches = _read_json(staged_benches)
+    incoming = _read_json(body_benches)
+    if not isinstance(benches, dict) or not isinstance(incoming, dict):
+        return
+    for name, info in incoming.items():
+        benches.setdefault(name, info)
+    _write_json(staged_benches, benches)
+
+
+def _overlay_body_results(
+    staged: Path, source_is_body: bool
+) -> dict[Path, dict[str, list[float]]]:
+    """Proven body counts, keyed by the staged result that holds them.
+
+    The record has to sit beside the body result and list its count.
+    A record beside a stored whole-process row is not proof.
+    """
+    proven_at: dict[Path, dict[str, list[float]]] = {}
+    body_root = staged / "body"
+    if body_root.is_dir():
+        for path in _result_files(body_root):
+            data = _read_json(path)
+            if not isinstance(data, dict):
+                continue
+            proven_rows, counts = _proven_body_rows(path, data)
+            if not proven_rows:
+                continue
+            dest = staged / path.relative_to(body_root)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.is_file():
+                stored = _read_json(dest)
+                if not isinstance(stored, dict) or not _same_stored_result(stored, data):
+                    continue
+                stored_rows = stored.setdefault("results", {})
+                if not isinstance(stored_rows, dict):
+                    continue
+                stored_rows.update(proven_rows)
+                _write_json(dest, stored)
+            else:
+                data["results"] = proven_rows
+                _write_json(dest, data)
+                machine_src = path.parent / "machine.json"
+                machine_dest = dest.parent / "machine.json"
+                if machine_src.is_file() and not machine_dest.is_file():
+                    shutil.copy2(machine_src, machine_dest)
+            proven_at[dest.resolve()] = counts
+        _merge_benchmarks(body_root / "benchmarks.json", staged / "benchmarks.json")
+        shutil.rmtree(body_root)
+        return proven_at
+    if not source_is_body:
+        return proven_at
+    for path in _result_files(staged):
+        data = _read_json(path)
+        if not isinstance(data, dict):
+            continue
+        _rows, counts = _proven_body_rows(path, data)
+        if counts:
+            proven_at[path.resolve()] = counts
+    return proven_at
 
 
 def stage_results(
@@ -189,7 +271,7 @@ def stage_results(
     if staged.exists():
         shutil.rmtree(staged)
     shutil.copytree(results_dir, staged)
-    scopes = _body_scopes(staged)
+    proven_at = _overlay_body_results(staged, results_dir.name == "body")
     measured: set[str] = set()
     measured_names: set[str] = set()
     omitted = 0
@@ -198,14 +280,14 @@ def stage_results(
         commit = str(data.get("commit_hash", ""))
         machine = str(data.get("params", {}).get("machine", ""))
         record = baselines["revisions"].get(commit)
-        body = _body_only_for(commit, scopes)
+        body = proven_at.get(path.resolve(), {})
         kept_rows: dict[str, Any] = {}
         for name, row in data.get("results", {}).items():
             if "cachegrind_" not in name or not _numbers(row[0]):
                 if "cachegrind_" in name:
                     omitted += 1
                 continue
-            if name in body:
+            if _body_only_row(row, body.get(name)):
                 kept_rows[name] = row
                 measured_names.add(name)
                 measured.add(commit)
@@ -214,7 +296,7 @@ def stage_results(
                 omitted += 1
                 continue
             recorded_machine = str(record.get("machine", ""))
-            if recorded_machine and machine and recorded_machine != machine:
+            if not recorded_machine or recorded_machine != machine:
                 raise SiteError(
                     f"The baseline for {commit[:8]} was measured on another machine."
                 )
@@ -253,6 +335,8 @@ def stage_results(
             if name == "version" or name in measured_names
         }
         _write_json(bench_path, kept)
+    for sidecar in staged.rglob("*.body-scope.json"):
+        sidecar.unlink()
     for sidecar in staged.rglob("body-scope-*.txt"):
         sidecar.unlink()
     if omitted:

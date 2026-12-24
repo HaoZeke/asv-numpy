@@ -9,7 +9,10 @@ Cachegrind counts only the benchmark body of the measurement child.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import json
+import math
 import os
 import re
 import sys
@@ -291,11 +294,105 @@ def region_library() -> Path:
     return Path(raw) if raw else _REGION_LIBRARY
 
 
+def _configured_results_dir(root: Path) -> Path | None:
+    conf_path = root / "asv.conf.json"
+    if not conf_path.is_file():
+        return None
+    try:
+        conf = json.loads(conf_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(conf, dict):
+        return None
+    configured = str(conf.get("results_dir", "")).strip()
+    if not configured:
+        return None
+    path = Path(configured)
+    if not path.is_absolute():
+        path = root / path
+    return path
+
+
 def _results_dir() -> Path:
     raw = os.environ.get("ASV_NUMPY_RESULTS_DIR", "").strip()
     if raw:
         return Path(raw)
-    return Path(__file__).resolve().parents[1] / "asv_outputs" / "results"
+    conf_dir = os.environ.get("ASV_CONF_DIR", "").strip()
+    root = Path(conf_dir) if conf_dir else Path(__file__).resolve().parents[1]
+    configured = _configured_results_dir(root)
+    if configured is not None and configured.name == "body":
+        return configured
+    if configured is not None:
+        return configured / "body"
+    return root / "asv_outputs" / "results" / "body"
+
+
+def _result_filename(commit: str, env_name: str) -> str:
+    # asv stores an env name of 128 characters or more as an md5 hash.
+    if env_name and len(env_name) >= 128:
+        digest = hashlib.md5(env_name.encode("utf-8")).hexdigest()
+        env_name = "env-" + digest
+    return f"{commit[:8]}-{env_name}.json"
+
+
+def body_scope_path(result_file: Path) -> Path:
+    return result_file.with_name(result_file.stem + ".body-scope.json")
+
+
+def _measurement_machine(root: Path) -> str:
+    raw = os.environ.get("ASV_NUMPY_MACHINE", "").strip()
+    if raw:
+        return raw
+    found = sorted(
+        path.parent.name
+        for path in root.glob("*/machine.json")
+        if path.is_file()
+    )
+    if len(found) == 1:
+        return found[0]
+    return ""
+
+
+def _record_body_scope(name: str, value: float) -> None:
+    """Record one body-only count beside that run's result file."""
+    commit = os.environ.get("ASV_COMMIT", "").strip()
+    env_name = os.environ.get("ASV_ENV_NAME", "").strip()
+    if not commit or not env_name or not name or not math.isfinite(value):
+        return
+    root = _results_dir()
+    machine = _measurement_machine(root)
+    if not machine:
+        return
+    result_file = root / machine / _result_filename(commit, env_name)
+    sidecar = body_scope_path(result_file)
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    data: dict[str, Any] = {
+        "commit_hash": commit,
+        "env_name": env_name,
+        "results": {},
+    }
+    if sidecar.is_file():
+        try:
+            loaded = json.loads(sidecar.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            loaded = None
+        if (
+            isinstance(loaded, dict)
+            and loaded.get("commit_hash") == commit
+            and loaded.get("env_name") == env_name
+        ):
+            data = loaded
+    rows = data.setdefault("results", {})
+    if not isinstance(rows, dict):
+        rows = {}
+        data["results"] = rows
+    recorded = rows.setdefault(name, [])
+    if not isinstance(recorded, list):
+        recorded = []
+        rows[name] = recorded
+    if value not in recorded:
+        recorded.append(value)
+    sidecar.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def body_only_source(source: str, library: Path) -> str:
@@ -320,40 +417,6 @@ def body_only_source(source: str, library: Path) -> str:
     )
     before = source[: -len(_BODY_CALL)]
     return prelude + before + _BODY_REGION
-
-
-def _scope_record_source(name: str) -> str:
-    """Child statements that record a finished body-only measurement."""
-    root = _results_dir()
-    return (
-        "import numpy as _np\n"
-        "from pathlib import Path as _ScopePath\n"
-        f"_scope_dir = _ScopePath({str(root)!r})\n"
-        "_scope_dir.mkdir(parents=True, exist_ok=True)\n"
-        "_scope_keys = []\n"
-        "_ver = str(getattr(_np, '__version__', '') or '')\n"
-        "if _ver:\n"
-        "    _scope_keys.append(_ver)\n"
-        "try:\n"
-        "    from numpy.version import git_revision as _rev\n"
-        "except ImportError:\n"
-        "    _rev = ''\n"
-        "_rev = str(_rev or '')\n"
-        "if _rev and _rev != 'unknown':\n"
-        "    _scope_keys.append(_rev)\n"
-        f"_line = {name!r}\n"
-        "for _key in _scope_keys:\n"
-        "    _path = _scope_dir / ('body-scope-' + _key + '.txt')\n"
-        "    _known = set()\n"
-        "    if _path.is_file():\n"
-        "        _known = {\n"
-        "            ln.strip()\n"
-        "            for ln in _path.read_text(encoding='utf-8').splitlines()\n"
-        "        }\n"
-        "    if _line not in _known:\n"
-        "        with _path.open('a', encoding='utf-8') as _fh:\n"
-        "            _fh.write(_line + '\\n')\n"
-    )
 
 
 def strip_benchmark_call(source: str) -> str:
@@ -409,9 +472,22 @@ def _adapt_body(wrapper: ModuleType) -> None:
     try:
         counts = importlib.import_module("asv_bench_valgrind.benchmarks.counts")
     except ImportError:
+        original_kit_run = wrapper.WrapperBenchmark.run
+
+        def kit_run(self: Any, *param: Any) -> float:
+            if "cachegrind_" in str(getattr(self, "name", "")):
+                raise RuntimeError(
+                    "The Cachegrind plugin is missing, so the benchmark body cannot be counted."
+                )
+            return original_kit_run(self, *param)
+
+        kit_run.__doc__ = original_kit_run.__doc__
+        wrapper.WrapperBenchmark.run = kit_run
+        _BODY_HOOKED = True
         return
     base = counts._CachegrindBenchmark
     original_argv = base.valgrind_argv
+    original_run = base.run
 
     def child_source(self: Any, *param: Any) -> str:
         source = wrapper.child_call_source(self.func, param)
@@ -421,8 +497,7 @@ def _adapt_body(wrapper: ModuleType) -> None:
                 "The Cachegrind region library is missing. "
                 "Build it with scripts/install_measure_plugins.py."
             )
-        limited = body_only_source(source, library)
-        return limited + _scope_record_source(str(self.name))
+        return body_only_source(source, library)
 
     child_source.__doc__ = base.child_source.__doc__
     base.child_source = child_source
@@ -432,6 +507,14 @@ def _adapt_body(wrapper: ModuleType) -> None:
 
     valgrind_argv.__doc__ = original_argv.__doc__
     base.valgrind_argv = valgrind_argv
+
+    def run(self: Any, *param: Any) -> float:
+        value = original_run(self, *param)
+        _record_body_scope(str(self.name), float(value))
+        return value
+
+    run.__doc__ = original_run.__doc__
+    base.run = run
     _BODY_HOOKED = True
 
 
