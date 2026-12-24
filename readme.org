@@ -32,8 +32,12 @@ mkdir -p "$ASV_HPC_PROFILE_DIR"
 python3 scripts/install_measure_plugins.py
 git -C numpy fetch --tags origin
 printf '%s\n' v2.4.6 v2.5.5 > revs.txt
-asv machine --yes --machine cachegrind
-asv run --machine cachegrind -b 'cachegrind_ir_time_array_1$' HASHFILE:revs.txt
+mkdir -p asv_outputs/results/body
+export ASV_NUMPY_RESULTS_DIR="$PWD/asv_outputs/results/body"
+export ASV_NUMPY_MACHINE=cachegrind
+asv --config asv-body.conf.json machine --yes --machine cachegrind
+asv --config asv-body.conf.json run --machine cachegrind \
+  -b 'cachegrind_ir_time_array_1$' HASHFILE:revs.txt
 python3 scripts/publish_site.py --html-dir asv_outputs/html --staging-dir "$ASV_HPC_PROFILE_DIR"
 #+end_src
 
@@ -94,6 +98,7 @@ Interpreter startup, the NumPy import, and benchmark setup stay outside
 that region.
 The installer builds the library.
 Body-only measurements are stored under ~asv_outputs/results/body~.
+~asv-body.conf.json~ selects that directory.
 Each finished body-only count is recorded beside its result file in
 ~<result>.body-scope.json~.
 The publisher reads that directory on a normal publish.
@@ -181,7 +186,10 @@ Use the tail of ~subsets/tag_commits.txt~ as a ~HASHFILE~.
 
 #+begin_src bash
 awk '{print $2}' subsets/tag_commits.txt | tail -n 20 > revs.txt
-asv run --machine cachegrind -k HASHFILE:revs.txt
+mkdir -p asv_outputs/results/body
+export ASV_NUMPY_RESULTS_DIR="$PWD/asv_outputs/results/body"
+export ASV_NUMPY_MACHINE=cachegrind
+asv --config asv-body.conf.json run --machine cachegrind -k HASHFILE:revs.txt
 #+end_src
 
 * License

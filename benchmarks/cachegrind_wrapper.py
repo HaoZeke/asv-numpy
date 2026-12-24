@@ -358,11 +358,16 @@ def _record_body_scope(name: str, value: float) -> None:
     commit = os.environ.get("ASV_COMMIT", "").strip()
     env_name = os.environ.get("ASV_ENV_NAME", "").strip()
     if not commit or not env_name or not name or not math.isfinite(value):
-        return
+        raise RuntimeError(
+            "The body-only Cachegrind count has no commit, environment, or finite value."
+        )
     root = _results_dir()
     machine = _measurement_machine(root)
     if not machine:
-        return
+        raise RuntimeError(
+            "The body-only Cachegrind count has no machine. "
+            "Run asv --config asv-body.conf.json machine."
+        )
     result_file = root / machine / _result_filename(commit, env_name)
     sidecar = body_scope_path(result_file)
     sidecar.parent.mkdir(parents=True, exist_ok=True)
