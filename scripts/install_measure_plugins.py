@@ -21,7 +21,7 @@ KIT_ENV = "ASV_HPC_KIT_SPEC"
 VALGRIND_ENV = "ASV_BENCH_VALGRIND_SPEC"
 ROOT = Path(__file__).resolve().parents[1]
 REGION_SOURCE = ROOT / "benchmarks" / "cachegrind_region.c"
-REGION_LIBRARY = ROOT / "benchmarks" / "libcachegrind_region.so"
+REGION_LIBRARY = ROOT / "scripts" / "libcachegrind_region.so"
 
 
 class SpecError(Exception):

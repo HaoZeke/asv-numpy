@@ -101,6 +101,7 @@ It turns Cachegrind instrumentation on around the benchmark call.
 Interpreter startup, the NumPy import, and benchmark setup stay outside
 that region.
 The installer builds the library.
+The built library is ~scripts/libcachegrind_region.so~.
 Body-only measurements are stored under ~asv_outputs/results/body~.
 ~asv-body.conf.json~ selects that directory.
 ~asv.conf.json~ selects that same directory.

@@ -36,7 +36,7 @@ _BODY_REGION = (
     "finally:\n"
     "    _cg_stop()\n"
 )
-_REGION_LIBRARY = Path(__file__).resolve().parent / "libcachegrind_region.so"
+_REGION_LIBRARY = Path(__file__).resolve().parents[1] / "scripts" / "libcachegrind_region.so"
 _PARAM_SOURCE: Any = None
 _BODY_HOOKED = False
 
