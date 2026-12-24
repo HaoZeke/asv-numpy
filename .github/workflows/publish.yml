@@ -95,7 +95,7 @@ jobs:
         run: python scripts/sync_results.py pull
 
       - name: Run Cachegrind benchmarks
-        if: ${{ env.ASV_NUMPY_MEASURE == '1' }}
+        if: ${{ env.ASV_NUMPY_MEASURE == '1' && github.event_name == 'workflow_dispatch' }}
         env:
           ASV_HPC_KIT_SPEC: ${{ secrets.ASV_HPC_KIT_SPEC }}
           ASV_BENCH_VALGRIND_SPEC: ${{ secrets.ASV_BENCH_VALGRIND_SPEC }}
@@ -107,8 +107,8 @@ jobs:
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
           NUMEXPR_NUM_THREADS: "1"
-          BENCH_REGEX: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_regex || 'cachegrind_ir_time_array_1$' }}
-          COMMITS: ${{ github.event_name == 'workflow_dispatch' && inputs.commits || '' }}
+          BENCH_REGEX: ${{ inputs.benchmark_regex }}
+          COMMITS: ${{ inputs.commits }}
         run: |
           set -euo pipefail
           mkdir -p "${ASV_HPC_PROFILE_DIR}"
@@ -123,14 +123,15 @@ jobs:
           else
             git -C numpy rev-parse HEAD > "${commits_file}"
           fi
-          asv machine --yes --machine cachegrind --os Linux --arch x86_64 \
+          asv machine --yes --machine github-actions --os Linux --arch x86_64 \
             --cpu generic --ram 16GB --num_cpu 4
-          asv run --machine cachegrind --show-stderr -b "${BENCH_REGEX}" "HASHFILE:${commits_file}"
+          asv run --machine github-actions --show-stderr -b "${BENCH_REGEX}" "HASHFILE:${commits_file}"
 
       - name: Push new results
-        if: ${{ env.ASV_NUMPY_MEASURE == '1' && env.ASV_NUMPY_CAN_PUSH == '1' }}
+        if: ${{ env.ASV_NUMPY_MEASURE == '1' && env.ASV_NUMPY_CAN_PUSH == '1' && github.event_name == 'workflow_dispatch' }}
         env:
           HF_RESULTS_REPO_ID: ${{ vars.HF_RESULTS_REPO_ID }}
+          HF_RESULTS_REVISION: ${{ vars.HF_RESULTS_REVISION }}
           HF_RESULTS_PUSH_REVISION: main
           HF_RESULTS_TOKEN_ENV: HF_TOKEN
           HF_TOKEN: ${{ secrets.HF_TOKEN }}

@@ -43,6 +43,10 @@ Pull stored results before a run and push new results after.
 A pull reads that pinned revision.
 A push writes to the dataset branch named in ~results-store.json~ and
 needs a token.
+A push stops when that branch has moved past the pulled revision.
+Counts from different hosts differ by several percent, so give each host
+its own machine name.
+~cachegrind~ is the host that measured the stored results.
 
 #+begin_src bash
 export HF_RESULTS_TOKEN_ENV="HF_TOKEN"

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ SKIP_PARTS = frozenset({".cache", ".git", "__pycache__"})
 DEFAULT_RESULTS = Path("asv_outputs/results")
 DEFAULT_PATH = "results"
 DEFAULT_TOKEN_ENV = "HF_TOKEN"
+COMMIT_SHA = re.compile(r"[0-9a-f]{7,40}")
 STORE_CONFIG = Path(__file__).resolve().parents[1] / "results-store.json"
 
 
@@ -43,6 +45,7 @@ class Options:
     action: str
     repo_id: str
     revision: str
+    pulled_revision: str
     token_env: str
     results_dir: Path
     path_in_repo: str
@@ -107,6 +110,7 @@ def options_from_args(argv: list[str] | None = None) -> Options:
     args = build_parser().parse_args(argv)
     pinned = store_config()
     repo_id = _env_or_flag(args.repo_id, "HF_RESULTS_REPO_ID") or pinned.get("repo_id", "")
+    pulled_revision = _env_or_flag(None, "HF_RESULTS_REVISION") or pinned.get("revision", "")
     if args.action == "push":
         revision = (
             _env_or_flag(args.revision, "HF_RESULTS_PUSH_REVISION")
@@ -135,6 +139,7 @@ def options_from_args(argv: list[str] | None = None) -> Options:
         action=args.action,
         repo_id=repo_id,
         revision=revision,
+        pulled_revision=pulled_revision,
         token_env=token_env,
         results_dir=results,
         path_in_repo=path_in_repo,
@@ -186,12 +191,26 @@ def push(opts: Options) -> int:
     if not opts.results_dir.is_dir():
         raise SyncError(f"Results directory does not exist: {opts.results_dir}")
     token = require_token(opts.token_env)
-    HfApi().upload_folder(
+    api = HfApi()
+    parent = None
+    if COMMIT_SHA.fullmatch(opts.pulled_revision):
+        head = api.repo_info(
+            opts.repo_id, repo_type="dataset", revision=opts.revision, token=token
+        ).sha
+        if not head.startswith(opts.pulled_revision):
+            raise SyncError(
+                f"{opts.repo_id} revision {opts.revision} is at {head}, "
+                f"but the results were pulled from {opts.pulled_revision}. "
+                f"Pull {head}, rerun, and pin {head} before pushing."
+            )
+        parent = head
+    api.upload_folder(
         repo_id=opts.repo_id,
         repo_type="dataset",
         folder_path=opts.results_dir,
         path_in_repo=opts.path_in_repo or None,
         revision=opts.revision,
+        parent_commit=parent,
         token=token,
         commit_message="Update asv results",
         ignore_patterns=["**/.cache/**", "**/.git/**", "**/__pycache__/**", "**/*.pyc"],

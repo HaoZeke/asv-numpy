@@ -73,6 +73,24 @@ class TestRefresh(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
 
+    def test_push_refuses_a_moved_dataset_branch(self) -> None:
+        pinned = sync_results.store_config()["revision"]
+        env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "sample.json").write_text("{}", encoding="utf-8")
+            argv = ["push", "--results-dir", tmp]
+            for head, code in ((pinned, 0), ("f" * 40, 2)):
+                with patch.object(sync_results, "HfApi") as api, patch.dict(
+                    sync_results.os.environ, env
+                ), redirect_stderr(io.StringIO()):
+                    api.return_value.repo_info.return_value.sha = head
+                    self.assertEqual(sync_results.main(argv), code)
+                upload = api.return_value.upload_folder
+                if code == 0:
+                    self.assertEqual(upload.call_args.kwargs["parent_commit"], pinned)
+                else:
+                    upload.assert_not_called()
+
     def test_stable_tag_filter(self) -> None:
         self.assertTrue(gen_tag_commits.is_stable("v2.5.5"))
         self.assertTrue(gen_tag_commits.is_stable("v1.10.0.post2"))
