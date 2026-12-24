@@ -23,6 +23,10 @@ from scripts import (
 )
 
 
+def _fetch_empty_results(**kwargs: object) -> None:
+    (Path(str(kwargs["local_dir"])) / "results").mkdir(parents=True, exist_ok=True)
+
+
 class TestRefresh(unittest.TestCase):
     def test_generated_suite_is_current(self) -> None:
         root = Path(__file__).resolve().parents[1]
@@ -104,7 +108,7 @@ class TestRefresh(unittest.TestCase):
             results_dir.mkdir()
             (results_dir / "sample.json").write_text("{}", encoding="utf-8")
             with patch.object(sync_results, "HfApi") as api, patch.object(
-                sync_results, "snapshot_download"
+                sync_results, "snapshot_download", side_effect=_fetch_empty_results
             ) as download, patch.dict(sync_results.os.environ, env):
                 api.return_value.repo_info.return_value.sha = first_head
                 rc = sync_results.main(
@@ -177,7 +181,7 @@ class TestRefresh(unittest.TestCase):
             api.return_value.upload_folder.assert_not_called()
 
             with patch.object(sync_results, "HfApi") as api, patch.object(
-                sync_results, "snapshot_download"
+                sync_results, "snapshot_download", side_effect=_fetch_empty_results
             ), patch.dict(sync_results.os.environ, env):
                 api.return_value.repo_info.return_value.sha = pinned
                 self.assertEqual(
@@ -302,6 +306,176 @@ class TestRefresh(unittest.TestCase):
             self.assertEqual((results / "payload.json").read_text(encoding="utf-8"), "new")
             self.assertEqual((results / "local.json").read_text(encoding="utf-8"), "keep")
             self.assertEqual(sync_results._read_pulled_revision(results), fetched)
+
+    def test_pull_rejects_a_snapshot_without_the_results_directory(self) -> None:
+        pinned = sync_results.store_config()["revision"]
+        requested = "f" * 40
+        env = {"HF_TOKEN": "", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "results"
+            results.mkdir()
+            sample = results / "sample.json"
+            local = results / "local.json"
+            sample.write_text("old", encoding="utf-8")
+            local.write_text("keep", encoding="utf-8")
+            sync_results._write_pulled_revision(results, pinned)
+
+            def fetch(**kwargs: object) -> None:
+                self.assertEqual(
+                    sync_results._read_pulled_revision(results),
+                    sync_results.INCOMPLETE_PULL,
+                )
+                local_dir = Path(str(kwargs["local_dir"]))
+                self.assertNotEqual(local_dir.resolve(), results.resolve())
+                (local_dir / "readme.txt").write_text("no results", encoding="utf-8")
+
+            err = io.StringIO()
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                sync_results, "snapshot_download", side_effect=fetch
+            ), patch.dict(sync_results.os.environ, env), redirect_stderr(err):
+                api.return_value.repo_info.return_value.sha = requested
+                rc = sync_results.main(
+                    ["pull", "--revision", requested, "--results-dir", str(results)]
+                )
+            self.assertEqual(rc, 2)
+            self.assertNotIn("Traceback", err.getvalue())
+            self.assertIn("results", err.getvalue())
+            self.assertEqual(sample.read_text(encoding="utf-8"), "old")
+            self.assertEqual(local.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(
+                sync_results._read_pulled_revision(results),
+                sync_results.INCOMPLETE_PULL,
+            )
+
+    def test_pull_replaces_a_destination_directory_symlink(self) -> None:
+        fetched = "a" * 40
+        env = {"HF_TOKEN": "", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            leaked = outside / "a.json"
+            leaked.write_text("outside", encoding="utf-8")
+            results = root / "results"
+            results.mkdir()
+            (results / "local.json").write_text("keep", encoding="utf-8")
+            (results / "sub").symlink_to(outside, target_is_directory=True)
+
+            def fetch(**kwargs: object) -> None:
+                local_dir = Path(str(kwargs["local_dir"]))
+                got = local_dir / "results" / "sub"
+                got.mkdir(parents=True)
+                (got / "a.json").write_text("fetched", encoding="utf-8")
+
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                sync_results, "snapshot_download", side_effect=fetch
+            ), patch.dict(sync_results.os.environ, env):
+                api.return_value.repo_info.return_value.sha = fetched
+                self.assertEqual(
+                    sync_results.main(
+                        ["pull", "--revision", "main", "--results-dir", str(results)]
+                    ),
+                    0,
+                )
+            placed = results / "sub" / "a.json"
+            self.assertEqual(leaked.read_text(encoding="utf-8"), "outside")
+            self.assertFalse((results / "sub").is_symlink())
+            self.assertEqual(placed.read_text(encoding="utf-8"), "fetched")
+            self.assertFalse(placed.is_symlink())
+            self.assertTrue(placed.resolve().is_relative_to(results.resolve()))
+            self.assertEqual((results / "local.json").read_text(encoding="utf-8"), "keep")
+            self.assertEqual(sync_results._read_pulled_revision(results), fetched)
+
+    def test_pull_keeps_the_marker_off_a_cache_symlink(self) -> None:
+        fetched = "b" * 40
+        env = {"HF_TOKEN": "", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            leaked = outside / "pulled-revision"
+            leaked.write_text("outside\n", encoding="utf-8")
+            (outside / "note.txt").write_text("keep", encoding="utf-8")
+            results = root / "results"
+            results.mkdir()
+            (results / "sample.json").write_text("old", encoding="utf-8")
+            (results / ".cache").symlink_to(outside, target_is_directory=True)
+
+            def fetch(**kwargs: object) -> None:
+                self.assertEqual(leaked.read_text(encoding="utf-8"), "outside\n")
+                self.assertFalse((results / ".cache").is_symlink())
+                marker = results / ".cache" / "pulled-revision"
+                self.assertFalse(marker.is_symlink())
+                self.assertTrue(marker.resolve().is_relative_to(results.resolve()))
+                self.assertEqual(
+                    sync_results._read_pulled_revision(results),
+                    sync_results.INCOMPLETE_PULL,
+                )
+                local_dir = Path(str(kwargs["local_dir"]))
+                got = local_dir / "results"
+                got.mkdir()
+                (got / "sample.json").write_text("new", encoding="utf-8")
+
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                sync_results, "snapshot_download", side_effect=fetch
+            ), patch.dict(sync_results.os.environ, env):
+                api.return_value.repo_info.return_value.sha = fetched
+                self.assertEqual(
+                    sync_results.main(
+                        ["pull", "--revision", "main", "--results-dir", str(results)]
+                    ),
+                    0,
+                )
+            marker = results / ".cache" / "pulled-revision"
+            self.assertEqual(leaked.read_text(encoding="utf-8"), "outside\n")
+            self.assertEqual((outside / "note.txt").read_text(encoding="utf-8"), "keep")
+            self.assertFalse((results / ".cache").is_symlink())
+            self.assertFalse(marker.is_symlink())
+            self.assertEqual(marker.read_text(encoding="utf-8"), fetched + "\n")
+            self.assertTrue(marker.resolve().is_relative_to(results.resolve()))
+            self.assertEqual((results / "sample.json").read_text(encoding="utf-8"), "new")
+
+    def test_pull_keeps_the_marker_off_a_pulled_revision_symlink(self) -> None:
+        fetched = "c" * 40
+        env = {"HF_TOKEN": "", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside-marker"
+            outside.write_text("outside\n", encoding="utf-8")
+            results = root / "results"
+            results.mkdir()
+            cache = results / ".cache"
+            cache.mkdir()
+            (cache / "pulled-revision").symlink_to(outside)
+            (results / "sample.json").write_text("old", encoding="utf-8")
+
+            def fetch(**kwargs: object) -> None:
+                self.assertEqual(outside.read_text(encoding="utf-8"), "outside\n")
+                marker = cache / "pulled-revision"
+                self.assertFalse(marker.is_symlink())
+                self.assertEqual(marker.read_text(encoding="utf-8"), "incomplete\n")
+                self.assertTrue(marker.resolve().is_relative_to(results.resolve()))
+                local_dir = Path(str(kwargs["local_dir"]))
+                got = local_dir / "results"
+                got.mkdir()
+                (got / "sample.json").write_text("new", encoding="utf-8")
+
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                sync_results, "snapshot_download", side_effect=fetch
+            ), patch.dict(sync_results.os.environ, env):
+                api.return_value.repo_info.return_value.sha = fetched
+                self.assertEqual(
+                    sync_results.main(
+                        ["pull", "--revision", "main", "--results-dir", str(results)]
+                    ),
+                    0,
+                )
+            marker = cache / "pulled-revision"
+            self.assertEqual(outside.read_text(encoding="utf-8"), "outside\n")
+            self.assertFalse(marker.is_symlink())
+            self.assertEqual(marker.read_text(encoding="utf-8"), fetched + "\n")
+            self.assertTrue(marker.resolve().is_relative_to(results.resolve()))
+            self.assertEqual((results / "sample.json").read_text(encoding="utf-8"), "new")
 
     def test_upload_omits_the_pulled_revision_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

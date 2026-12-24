@@ -182,22 +182,44 @@ def _read_pulled_revision(results_dir: Path) -> str | None:
     return path.read_text(encoding="utf-8").strip()
 
 
+def _real_directory(root: Path, rel: Path) -> None:
+    if not root.is_dir():
+        if root.is_symlink() or root.exists():
+            raise SyncError(f"{root} is not a directory.")
+        root.mkdir(parents=True, exist_ok=True)
+    cursor = root
+    for part in rel.parts:
+        if part in (".", ".."):
+            continue
+        cursor = cursor / part
+        if cursor.is_symlink():
+            cursor.unlink()
+        if cursor.exists() and not cursor.is_dir():
+            raise SyncError(f"{cursor} is not a directory.")
+        cursor.mkdir(exist_ok=True)
+
+
+def _prepare_marker_path(results_dir: Path) -> Path:
+    _real_directory(results_dir, PULLED_REVISION_FILE.parent)
+    marker = _pulled_revision_path(results_dir)
+    if marker.is_symlink():
+        marker.unlink()
+    return marker
+
+
 def _mark_pull_incomplete(results_dir: Path) -> None:
-    path = _pulled_revision_path(results_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{INCOMPLETE_PULL}\n", encoding="utf-8")
+    _prepare_marker_path(results_dir).write_text(f"{INCOMPLETE_PULL}\n", encoding="utf-8")
 
 
 def _write_pulled_revision(results_dir: Path, revision: str) -> None:
     if not COMMIT_SHA.fullmatch(revision):
         return
-    path = _pulled_revision_path(results_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{revision}\n", encoding="utf-8")
+    _prepare_marker_path(results_dir).write_text(f"{revision}\n", encoding="utf-8")
 
 
-def _copy_fetched_file(path: Path, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
+def _copy_fetched_file(path: Path, dest: Path, rel: Path) -> None:
+    _real_directory(dest, rel.parent)
+    target = dest / rel
     fd, name = tempfile.mkstemp(prefix=".fetch-", dir=target.parent)
     os.close(fd)
     temporary = Path(name)
@@ -211,20 +233,19 @@ def _copy_fetched_file(path: Path, target: Path) -> None:
 
 def _overlay_files(source: Path, dest: Path) -> None:
     if not source.is_dir():
-        return
+        raise SyncError(f"Snapshot has no {source.name} directory.")
     for path in sorted(source.rglob("*")):
         rel = path.relative_to(source)
         if any(part in SKIP_PARTS for part in rel.parts):
             continue
-        target = dest / rel
         if path.is_dir() and not path.is_symlink():
-            target.mkdir(parents=True, exist_ok=True)
+            _real_directory(dest, rel)
             continue
         if path.is_symlink() and path.is_dir():
             continue
         if not path.is_file() and not path.is_symlink():
             continue
-        _copy_fetched_file(path, target)
+        _copy_fetched_file(path, dest, rel)
 
 
 def pull(opts: Options) -> int:
@@ -255,6 +276,8 @@ def pull(opts: Options) -> int:
             )
             source = Path(tmp) / opts.path_in_repo if opts.path_in_repo else Path(tmp)
             _overlay_files(source, opts.results_dir)
+    except SyncError:
+        raise
     except Exception as exc:
         raise SyncError(
             f"Pull of {opts.repo_id} revision {resolved} did not finish: {exc}"
