@@ -132,6 +132,37 @@ class TestRefresh(unittest.TestCase):
             self.assertEqual(rc, 2)
             api.return_value.upload_folder.assert_not_called()
 
+    def test_push_refuses_after_a_failed_pull(self) -> None:
+        head = "a" * 40
+        older = "b" * 40
+        env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp) / "results"
+            row = results_dir / "sample.json"
+            results_dir.mkdir()
+            row.write_text("head", encoding="utf-8")
+            sync_results._write_pulled_revision(results_dir, head)
+
+            def partial_download(**kwargs: object) -> None:
+                row.write_text("older", encoding="utf-8")
+                raise OSError("connection reset")
+
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                sync_results, "snapshot_download", side_effect=partial_download
+            ), patch.dict(sync_results.os.environ, env):
+                api.return_value.repo_info.return_value.sha = older
+                with self.assertRaises(OSError):
+                    sync_results.main(
+                        ["pull", "--revision", older, "--results-dir", str(results_dir)]
+                    )
+            with patch.object(sync_results, "HfApi") as api, patch.dict(
+                sync_results.os.environ, env
+            ), redirect_stderr(io.StringIO()):
+                api.return_value.repo_info.return_value.sha = head
+                rc = sync_results.main(["push", "--results-dir", str(results_dir)])
+            self.assertEqual(rc, 2)
+            api.return_value.upload_folder.assert_not_called()
+
     def test_push_refuses_non_sha_pulled_revision_without_marker(self) -> None:
         env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": "main"}
         with tempfile.TemporaryDirectory() as tmp:

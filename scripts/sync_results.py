@@ -186,6 +186,7 @@ def pull(opts: Options) -> int:
     if opts.dry_run:
         print(f"dry-run pull {opts.repo_id} revision {opts.revision} into {opts.results_dir}")
         return 0
+    _pulled_revision_path(opts.results_dir).unlink(missing_ok=True)
     token = optional_token(opts.token_env)
     allow = f"{opts.path_in_repo}/**" if opts.path_in_repo else None
     resolved = HfApi().repo_info(
