@@ -10,6 +10,8 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
+from huggingface_hub import HfApi
+
 from benchmarks.cachegrind_loader import install
 from scripts import (
     gen_cachegrind_suite,
@@ -133,15 +135,17 @@ class TestRefresh(unittest.TestCase):
             api.return_value.upload_folder.assert_not_called()
 
     def test_push_refuses_after_a_failed_pull(self) -> None:
-        head = "a" * 40
+        pinned = sync_results.store_config()["revision"]
         older = "b" * 40
         env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
         with tempfile.TemporaryDirectory() as tmp:
             results_dir = Path(tmp) / "results"
             row = results_dir / "sample.json"
+            unpushed = results_dir / "local.json"
             results_dir.mkdir()
-            row.write_text("head", encoding="utf-8")
-            sync_results._write_pulled_revision(results_dir, head)
+            row.write_text("pinned", encoding="utf-8")
+            unpushed.write_text("local", encoding="utf-8")
+            sync_results._write_pulled_revision(results_dir, pinned)
 
             def partial_download(**kwargs: object) -> None:
                 row.write_text("older", encoding="utf-8")
@@ -155,13 +159,42 @@ class TestRefresh(unittest.TestCase):
                     sync_results.main(
                         ["pull", "--revision", older, "--results-dir", str(results_dir)]
                     )
+            self.assertEqual(
+                sync_results._read_pulled_revision(results_dir),
+                sync_results.INCOMPLETE_PULL,
+            )
             with patch.object(sync_results, "HfApi") as api, patch.dict(
                 sync_results.os.environ, env
             ), redirect_stderr(io.StringIO()):
-                api.return_value.repo_info.return_value.sha = head
+                api.return_value.repo_info.return_value.sha = pinned
                 rc = sync_results.main(["push", "--results-dir", str(results_dir)])
             self.assertEqual(rc, 2)
             api.return_value.upload_folder.assert_not_called()
+
+            with patch.object(sync_results, "HfApi") as api, patch.object(
+                sync_results, "snapshot_download"
+            ), patch.dict(sync_results.os.environ, env):
+                api.return_value.repo_info.return_value.sha = pinned
+                self.assertEqual(
+                    sync_results.main(
+                        ["pull", "--revision", "main", "--results-dir", str(results_dir)]
+                    ),
+                    0,
+                )
+            self.assertEqual(unpushed.read_text(encoding="utf-8"), "local")
+            self.assertEqual(sync_results._read_pulled_revision(results_dir), pinned)
+
+    def test_upload_omits_the_pulled_revision_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sample.json").write_text("{}", encoding="utf-8")
+            sync_results._write_pulled_revision(root, "a" * 40)
+            ops = HfApi()._prepare_upload_folder_additions(
+                root,
+                "results",
+                ignore_patterns=list(sync_results.UPLOAD_IGNORE),
+            )
+            self.assertEqual([op.path_in_repo for op in ops], ["results/sample.json"])
 
     def test_push_refuses_non_sha_pulled_revision_without_marker(self) -> None:
         env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": "main"}

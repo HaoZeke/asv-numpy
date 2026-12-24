@@ -24,7 +24,18 @@ DEFAULT_PATH = "results"
 DEFAULT_TOKEN_ENV = "HF_TOKEN"
 COMMIT_SHA = re.compile(r"[0-9a-f]{7,40}")
 PULLED_REVISION_FILE = Path(".cache") / "pulled-revision"
+INCOMPLETE_PULL = "incomplete"
 STORE_CONFIG = Path(__file__).resolve().parents[1] / "results-store.json"
+UPLOAD_IGNORE = (
+    ".cache/**",
+    "**/.cache/**",
+    ".git/**",
+    "**/.git/**",
+    "__pycache__/**",
+    "**/__pycache__/**",
+    "*.pyc",
+    "**/*.pyc",
+)
 
 
 def store_config() -> dict[str, str]:
@@ -166,11 +177,17 @@ def _pulled_revision_path(results_dir: Path) -> Path:
     return results_dir / PULLED_REVISION_FILE
 
 
-def _read_pulled_revision(results_dir: Path) -> str:
+def _read_pulled_revision(results_dir: Path) -> str | None:
     path = _pulled_revision_path(results_dir)
     if not path.is_file():
-        return ""
+        return None
     return path.read_text(encoding="utf-8").strip()
+
+
+def _mark_pull_incomplete(results_dir: Path) -> None:
+    path = _pulled_revision_path(results_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{INCOMPLETE_PULL}\n", encoding="utf-8")
 
 
 def _write_pulled_revision(results_dir: Path, revision: str) -> None:
@@ -186,14 +203,16 @@ def pull(opts: Options) -> int:
     if opts.dry_run:
         print(f"dry-run pull {opts.repo_id} revision {opts.revision} into {opts.results_dir}")
         return 0
-    _pulled_revision_path(opts.results_dir).unlink(missing_ok=True)
     token = optional_token(opts.token_env)
     allow = f"{opts.path_in_repo}/**" if opts.path_in_repo else None
     resolved = HfApi().repo_info(
         opts.repo_id, repo_type="dataset", revision=opts.revision, token=token
     ).sha
-    if not resolved:
-        raise SyncError(f"Could not resolve {opts.repo_id} revision {opts.revision}.")
+    if not resolved or not COMMIT_SHA.fullmatch(resolved):
+        raise SyncError(
+            f"Could not resolve {opts.repo_id} revision {opts.revision} to a commit sha."
+        )
+    _mark_pull_incomplete(opts.results_dir)
     snapshot_download(
         repo_id=opts.repo_id,
         repo_type="dataset",
@@ -218,7 +237,14 @@ def push(opts: Options) -> int:
     if not opts.results_dir.is_dir():
         raise SyncError(f"Results directory does not exist: {opts.results_dir}")
     token = require_token(opts.token_env)
-    expected = _read_pulled_revision(opts.results_dir) or opts.pulled_revision
+    recorded = _read_pulled_revision(opts.results_dir)
+    if recorded == INCOMPLETE_PULL:
+        raise SyncError(
+            f"Cannot push to {opts.repo_id} revision {opts.revision}: "
+            "the last pull did not finish. "
+            "Run a complete pull before pushing."
+        )
+    expected = opts.pulled_revision if recorded is None else recorded
     if not COMMIT_SHA.fullmatch(expected):
         raise SyncError(
             f"Cannot guard push to {opts.repo_id} revision {opts.revision}: "
@@ -244,7 +270,7 @@ def push(opts: Options) -> int:
         parent_commit=head,
         token=token,
         commit_message="Update asv results",
-        ignore_patterns=["**/.cache/**", "**/.git/**", "**/__pycache__/**", "**/*.pyc"],
+        ignore_patterns=list(UPLOAD_IGNORE),
     )
     oid = getattr(commit, "oid", None)
     if isinstance(oid, str) and COMMIT_SHA.fullmatch(oid):

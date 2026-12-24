@@ -49,8 +49,8 @@ measurement run and pulls the pinned revision when it only publishes.
 A push writes to the dataset branch named in ~results-store.json~ and
 needs a token.
 A push stops when that branch has moved past the pulled commit SHA.
-A pull that fails leaves no recorded SHA, so the next push falls back
-to the pinned revision.
+A pull that fails records an incomplete state, so the next push stops
+until a pull finishes.
 A pull does not delete local files that the pulled commit lacks, and a
 push sends them.
 Pull into an empty results directory to match the dataset exactly.
