@@ -60,6 +60,7 @@ A push stops unless the head of that branch equals the commit the
 results were pulled from.
 A head that only shares a prefix of that commit is a different commit,
 and the push stops.
+A pulled revision that is not a full 40-character commit sha is refused.
 A pull marks the results incomplete before it downloads them.
 A pull that fails leaves that mark, so the next push stops until a pull
 finishes.
