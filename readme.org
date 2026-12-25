@@ -180,12 +180,16 @@ for the UI pinned in ~requirements.txt~, and inserts the page snippet.
 Rebuild the same tree from the pinned revision.
 ~--repo-id~ and ~--revision~ keep that pull on the pin when
 ~HF_RESULTS_REVISION~ names another revision.
+The pull goes into a new directory, so local results under
+~asv_outputs/results~ stay out of that tree.
 
 #+begin_src bash
 pin_repo="$(python3 -c 'import json; print(json.load(open("results-store.json"))["repo_id"])')"
 pin_rev="$(python3 -c 'import json; print(json.load(open("results-store.json"))["revision"])')"
-python3 scripts/sync_results.py pull --repo-id "${pin_repo}" --revision "${pin_rev}"
-python3 scripts/publish_site.py --html-dir asv_outputs/html
+pin_dir="$(mktemp -d)/results"
+python3 scripts/sync_results.py pull --repo-id "${pin_repo}" --revision "${pin_rev}" \
+  --results-dir "${pin_dir}"
+python3 scripts/publish_site.py --html-dir asv_outputs/html --results-dir "${pin_dir}"
 #+end_src
 
 Pass ~--staging-dir~, or set ~ASV_HPC_PROFILE_DIR~, when profile
