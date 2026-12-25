@@ -23,9 +23,11 @@ class TestPublishPin(unittest.TestCase):
         )
         self.assertIn(
             'python scripts/sync_results.py pull --repo-id "${pin_repo}" '
-            '--revision "${pin_rev}"',
+            '--revision "${pin_rev}" \\\n'
+            '              --path-in-repo "${pin_path}" --results-dir asv_outputs/results',
             workflow,
         )
+        self.assertIn('["path_in_repo"]', workflow)
         self.assertNotIn("python scripts/sync_results.py pull\n", workflow)
         self.assertIn('open("results-store.json")', workflow)
 

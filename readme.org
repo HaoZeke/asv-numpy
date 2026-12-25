@@ -178,8 +178,8 @@ The workflow builds that site with ~scripts/publish_site.py~.
 That command publishes the workload counts, runs ~asv-tachyon install~
 for the UI pinned in ~requirements.txt~, and inserts the page snippet.
 Rebuild the same tree from the pinned revision.
-~--repo-id~ and ~--revision~ keep that pull on the pin when
-~HF_RESULTS_REVISION~ names another revision.
+~--repo-id~, ~--revision~, and ~--path-in-repo~ keep that pull on the
+pin when the environment names another dataset, revision, or path.
 The pull goes into a new directory, so local results under
 ~asv_outputs/results~ stay out of that tree.
 The publisher runs only after that pull exits 0.
@@ -187,9 +187,10 @@ The publisher runs only after that pull exits 0.
 #+begin_src bash
 pin_repo="$(python3 -c 'import json; print(json.load(open("results-store.json"))["repo_id"])')"
 pin_rev="$(python3 -c 'import json; print(json.load(open("results-store.json"))["revision"])')"
+pin_path="$(python3 -c 'import json; print(json.load(open("results-store.json"))["path_in_repo"])')"
 pin_dir="$(mktemp -d)/results"
 python3 scripts/sync_results.py pull --repo-id "${pin_repo}" --revision "${pin_rev}" \
-  --results-dir "${pin_dir}" \
+  --path-in-repo "${pin_path}" --results-dir "${pin_dir}" \
   && python3 scripts/publish_site.py --html-dir asv_outputs/html --results-dir "${pin_dir}"
 #+end_src
 

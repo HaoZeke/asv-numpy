@@ -105,7 +105,10 @@ jobs:
           else
             pin_repo="$(python -c 'import json; print(json.load(open("results-store.json"))["repo_id"])')"
             pin_rev="$(python -c 'import json; print(json.load(open("results-store.json"))["revision"])')"
-            python scripts/sync_results.py pull --repo-id "${pin_repo}" --revision "${pin_rev}"
+            pin_path="$(python -c \
+              'import json; print(json.load(open("results-store.json"))["path_in_repo"])')"
+            python scripts/sync_results.py pull --repo-id "${pin_repo}" --revision "${pin_rev}" \
+              --path-in-repo "${pin_path}" --results-dir asv_outputs/results
           fi
 
       - name: Run Cachegrind benchmarks
