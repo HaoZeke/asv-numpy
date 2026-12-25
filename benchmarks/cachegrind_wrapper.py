@@ -401,8 +401,11 @@ def _record_body_scope(name: str, value: float) -> None:
         recorded.append(value)
     payload = json.dumps(data, sort_keys=True) + "\n"
     temporary = sidecar.with_name(f"{sidecar.name}.{os.getpid()}.tmp")
-    temporary.write_text(payload, encoding="utf-8")
-    os.replace(temporary, sidecar)
+    try:
+        temporary.write_text(payload, encoding="utf-8")
+        os.replace(temporary, sidecar)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def body_only_source(source: str, library: Path) -> str:
