@@ -53,9 +53,13 @@ The Pages workflow pulls dataset branch ~main~ before a manual
 measurement run.
 When it only publishes, the pull passes the dataset id and the
 revision from ~results-store.json~.
-A push writes to the dataset branch named in ~results-store.json~ and
-needs a token.
-A push stops when that branch has moved past the pulled commit SHA.
+A push writes to the branch named by ~push_revision~ in
+~results-store.json~ and needs a token.
+~--revision~ and ~HF_RESULTS_PUSH_REVISION~ override that branch.
+A push stops unless the head of that branch equals the commit the
+results were pulled from.
+A head that only shares a prefix of that commit is a different commit,
+and the push stops.
 A pull marks the results incomplete before it downloads them.
 A pull that fails leaves that mark, so the next push stops until a pull
 finishes.
@@ -118,7 +122,10 @@ The record counts only when its commit and environment match the result
 file and the result names a machine.
 When a stored row has that same commit, environment, and machine, the
 publisher copies the kept row over it.
-When no stored row matches, the publisher writes the kept row on its own.
+The publisher writes the kept body row on its own when that path has no
+stored file.
+A stored file at that path whose commit, environment, or machine differs
+leaves the proven row out.
 A body-scope record beside a stored whole-process row is not proof for
 that row.
 A same-machine baseline can still publish the row after subtraction.
@@ -169,15 +176,22 @@ A run on any other ref leaves ~gh-pages~ unchanged.
 The workflow builds that site with ~scripts/publish_site.py~.
 That command publishes the workload counts, runs ~asv-tachyon install~
 for the UI pinned in ~requirements.txt~, and inserts the page snippet.
-Rebuild the same tree from the pinned revision with:
+Rebuild the same tree from the pinned revision.
+~--repo-id~ and ~--revision~ keep that pull on the pin when
+~HF_RESULTS_REVISION~ names another revision.
 
 #+begin_src bash
-python3 scripts/sync_results.py pull
+pin_repo="$(python3 -c 'import json; print(json.load(open("results-store.json"))["repo_id"])')"
+pin_rev="$(python3 -c 'import json; print(json.load(open("results-store.json"))["revision"])')"
+python3 scripts/sync_results.py pull --repo-id "${pin_repo}" --revision "${pin_rev}"
 python3 scripts/publish_site.py --html-dir asv_outputs/html
 #+end_src
 
-Pass ~--staging-dir~ when profile artifacts should be merged.
-Without that directory the command leaves ~profiles.json~ unwritten.
+Pass ~--staging-dir~, or set ~ASV_HPC_PROFILE_DIR~, when profile
+artifacts should be merged.
+When neither is set, the command leaves ~profiles.json~ unwritten.
+When the directory is set and ~asv-hpc-profiles~ is missing or writes
+no file, ~profiles.json~ stays unwritten.
 Do not publish with a bare ~asv publish~.
 Do not push a hand-built tree to ~gh-pages~.
 A bare publish skips the body-only overlay and the baseline check.
