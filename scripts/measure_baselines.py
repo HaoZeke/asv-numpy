@@ -33,18 +33,18 @@ def _has_value(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _skip_stored_result(path: Path) -> bool:
+def _skip_stored_result(path: Path, results: Path) -> bool:
     if path.name in {"machine.json", "benchmarks.json"}:
         return True
     if path.name.endswith(".body-scope.json"):
         return True
-    return "body" in path.parts
+    return "body" in path.relative_to(results).parts
 
 
 def _stored_names(results: Path, commit: str) -> list[str]:
     names: set[str] = set()
     for path in sorted(results.rglob("*.json")):
-        if _skip_stored_result(path):
+        if _skip_stored_result(path, results):
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
         if not str(data.get("commit_hash", "")).startswith(commit):
@@ -79,7 +79,7 @@ def _literal(text: Any) -> Any:
 
 def _params(results: Path, commit: str, name: str) -> list[tuple[Any, ...]]:
     for path in sorted(results.rglob("*.json")):
-        if _skip_stored_result(path):
+        if _skip_stored_result(path, results):
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
         if not str(data.get("commit_hash", "")).startswith(commit):
@@ -135,7 +135,7 @@ def count_child(python: str, source: str, work: Path) -> float:
 def _stored_machines(results: Path, commit: str) -> set[str]:
     found: set[str] = set()
     for path in sorted(results.rglob("*.json")):
-        if _skip_stored_result(path):
+        if _skip_stored_result(path, results):
             continue
         stored = json.loads(path.read_text(encoding="utf-8"))
         if str(stored.get("commit_hash", "")) != commit:
@@ -148,7 +148,7 @@ def _stored_machines(results: Path, commit: str) -> set[str]:
 
 def _stored_commit(results: Path, commit: str) -> str:
     for path in sorted(results.rglob("*.json")):
-        if _skip_stored_result(path):
+        if _skip_stored_result(path, results):
             continue
         stored = json.loads(path.read_text(encoding="utf-8"))
         full = str(stored.get("commit_hash", ""))
