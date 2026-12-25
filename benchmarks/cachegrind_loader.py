@@ -132,7 +132,8 @@ def _export_class(
     if not want_cachegrind:
         return
     namespace: dict[str, object] = _plain_attrs(cls)
-    _keep_constructor(cls, namespace)
+    if not _keep_constructor(cls, namespace):
+        return
     namespace["timeout"] = _timeout(namespace.get("timeout"), cls)
     namespace["rounds"] = 1
     for prefix in count_prefixes:
@@ -243,27 +244,34 @@ def _original_init(cls: type) -> FunctionType | None:
     return None
 
 
-def _keep_constructor(cls: type, namespace: dict[str, object]) -> None:
+def _keep_constructor(cls: type, namespace: dict[str, object]) -> bool:
+    """Copy the constructor and its discovery attributes.
+
+    Returns False when the constructor raises.
+    Discovery constructs every exported class, so one that raises would
+    stop discovery of the whole suite.
+    """
     init = _original_init(cls)
     if init is None:
-        return
+        return True
     try:
         inspect.signature(init).bind(None)
     except (TypeError, ValueError):
-        return
+        return True
     namespace["__init__"] = init
     try:
         probe = cls()
     except Exception as exc:
         print(
-            f"{cls.__qualname__} could not be constructed for discovery: {exc}",
+            f"skipping {cls.__qualname__}: it could not be constructed for discovery: {exc}",
             file=sys.stderr,
         )
-        return
+        return False
     assigned = vars(probe)
     for attr in _INSTANCE_DISCOVERY_ATTRS:
         if attr in assigned:
             namespace[attr] = assigned[attr]
+    return True
 
 
 def _timeout(current: object, cls: type | None = None) -> int:
