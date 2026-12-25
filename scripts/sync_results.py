@@ -316,7 +316,9 @@ def push(opts: Options) -> int:
     head = api.repo_info(
         opts.repo_id, repo_type="dataset", revision=opts.revision, token=token
     ).sha
-    if not head or not head.startswith(expected):
+    # A shared prefix is a different commit. parent_commit is that head,
+    # so a prefix match would write this tree onto a moved branch.
+    if head != expected:
         raise SyncError(
             f"{opts.repo_id} revision {opts.revision} is at {head}, "
             f"but the results were pulled from {expected}. "

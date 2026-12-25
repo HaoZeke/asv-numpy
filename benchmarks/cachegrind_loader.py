@@ -182,6 +182,19 @@ def _rebind_inherited(value: object, cls: type, name: str) -> object:
     return copied
 
 
+def _without_stored_name(value: object, cls: type, name: str) -> object:
+    """Drop benchmark_name so discovery uses the cachegrind attribute name."""
+    raw = value.__func__ if isinstance(value, (staticmethod, classmethod)) else value
+    if not isinstance(raw, FunctionType):
+        return value
+    if "benchmark_name" not in getattr(raw, "__dict__", {}):
+        return value
+    copied = _rebind_inherited(value, cls, name)
+    copied_raw = copied.__func__ if isinstance(copied, (staticmethod, classmethod)) else copied
+    copied_raw.__dict__.pop("benchmark_name", None)
+    return copied
+
+
 def _bench_methods(cls: type) -> list[tuple[str, object]]:
     methods: list[tuple[str, object]] = []
     seen: set[str] = set()
@@ -196,9 +209,10 @@ def _bench_methods(cls: type) -> list[tuple[str, object]]:
             if not isinstance(raw, FunctionType):
                 continue
             if base is cls:
-                methods.append((name, value))
+                chosen = value
             else:
-                methods.append((name, _rebind_inherited(value, cls, name)))
+                chosen = _rebind_inherited(value, cls, name)
+            methods.append((name, _without_stored_name(chosen, cls, name)))
     return methods
 
 

@@ -489,6 +489,24 @@ class TestRefresh(unittest.TestCase):
             )
             self.assertEqual([op.path_in_repo for op in ops], ["results/sample.json"])
 
+    def test_push_refuses_a_branch_that_only_shares_a_prefix(self) -> None:
+        prefix = "ab58ca7"
+        moved = prefix + ("0" * 33)
+        env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp)
+            (results / "sample.json").write_text("{}", encoding="utf-8")
+            sync_results._write_pulled_revision(results, prefix)
+            self.assertTrue(moved.startswith(prefix))
+            self.assertNotEqual(moved, prefix)
+            with patch.object(sync_results, "HfApi") as api, patch.dict(
+                sync_results.os.environ, env
+            ), redirect_stderr(io.StringIO()):
+                api.return_value.repo_info.return_value.sha = moved
+                rc = sync_results.main(["push", "--results-dir", str(results)])
+            self.assertEqual(rc, 2)
+            api.return_value.upload_folder.assert_not_called()
+
     def test_push_refuses_non_sha_pulled_revision_without_marker(self) -> None:
         env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": "main"}
         with tempfile.TemporaryDirectory() as tmp:
@@ -561,6 +579,42 @@ class TestRefresh(unittest.TestCase):
             self.assertEqual(grand.params, [1])
             self.assertTrue(grand.flag)
             self.assertEqual(grand.cachegrind_ir_time_work.__qualname__, "Grand.time_work")
+
+    def test_stored_benchmark_name_stays_on_the_original_method(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "numpy_bench_src"
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "bench_named.py").write_text(
+                "class Owner:\n"
+                "    def time_work(self):\n"
+                "        return 1\n"
+                "    time_work.benchmark_name = 'bench_named.Owner.time_work'\n"
+                "\n"
+                "\n"
+                "class Plain:\n"
+                "    def time_plain(self):\n"
+                "        return 2\n",
+                encoding="utf-8",
+            )
+            for key in list(sys.modules):
+                if key == "numpy_bench_src" or key.startswith("numpy_bench_src."):
+                    del sys.modules[key]
+            ns: dict[str, object] = {}
+            install(ns, root, metric="cachegrind")
+            bench = sys.modules["numpy_bench_src.bench_named"]
+            exported = ns["cachegrind_ir_Owner"].cachegrind_ir_time_work
+            self.assertFalse(hasattr(exported, "benchmark_name"))
+            self.assertEqual(exported.__qualname__, "Owner.time_work")
+            self.assertEqual(exported.__module__, bench.__name__)
+            self.assertIsNot(exported, bench.Owner.time_work)
+            self.assertEqual(
+                bench.Owner.time_work.benchmark_name,
+                "bench_named.Owner.time_work",
+            )
+            plain = ns["cachegrind_ir_Plain"].cachegrind_ir_time_plain
+            self.assertIs(plain, bench.Plain.time_plain)
 
 
 if __name__ == "__main__":

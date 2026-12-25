@@ -379,8 +379,10 @@ def _record_body_scope(name: str, value: float) -> None:
     if sidecar.is_file():
         try:
             loaded = json.loads(sidecar.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            loaded = None
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"The body-scope record {sidecar} is not valid JSON."
+            ) from exc
         if (
             isinstance(loaded, dict)
             and loaded.get("commit_hash") == commit
@@ -397,7 +399,10 @@ def _record_body_scope(name: str, value: float) -> None:
         rows[name] = recorded
     if value not in recorded:
         recorded.append(value)
-    sidecar.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
+    payload = json.dumps(data, sort_keys=True) + "\n"
+    temporary = sidecar.with_name(f"{sidecar.name}.{os.getpid()}.tmp")
+    temporary.write_text(payload, encoding="utf-8")
+    os.replace(temporary, sidecar)
 
 
 def body_only_source(source: str, library: Path) -> str:

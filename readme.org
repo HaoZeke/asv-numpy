@@ -50,7 +50,9 @@ commit SHA for the next push.
 Pass ~--revision main~ before measuring to build on the latest dataset
 branch head.
 The Pages workflow pulls dataset branch ~main~ before a manual
-measurement run and pulls the pinned revision when it only publishes.
+measurement run.
+When it only publishes, the pull passes the dataset id and the
+revision from ~results-store.json~.
 A push writes to the dataset branch named in ~results-store.json~ and
 needs a token.
 A push stops when that branch has moved past the pulled commit SHA.
@@ -108,13 +110,22 @@ Body-only measurements are stored under ~asv_outputs/results/body~.
 A plain ~asv run~ writes into that body directory.
 Each finished body-only count is recorded beside its result file in
 ~<result>.body-scope.json~.
-The publisher reads that directory on a normal publish.
-It keeps a body-only row only when that record lists the same count.
-It copies the kept row over the stored row of the same machine.
-A record beside a stored whole-process row does not publish that row.
+A normal publish reads ~asv_outputs/results~.
+Proven body-only rows are taken from the ~body~ directory under that tree.
+The publisher keeps a body-only row only when the sibling record lists
+that count.
+The record counts only when its commit and environment match the result
+file and the result names a machine.
+When a stored row has that same commit, environment, and machine, the
+publisher copies the kept row over it.
+When no stored row matches, the publisher writes the kept row on its own.
+A body-scope record beside a stored whole-process row is not proof for
+that row.
+A same-machine baseline can still publish the row after subtraction.
 
 Older stored rows count the whole child.
-~baselines.json~ records a measured baseline for each such revision.
+~baselines.json~ records a baseline for a revision after that revision is
+measured.
 A baseline is the same child without the benchmark call.
 Measure it on the host that stored those results.
 The command refuses a blank machine name.
@@ -133,8 +144,9 @@ The site shows the results of that workload, or no series when the count
 is missing.
 When ~baselines.json~ has no baseline, whole-process rows are left off
 the site.
-The site then shows the tachyon UI and no Cachegrind series.
-A body-only row is published as the workload count.
+A proven body-only row is still published as the workload count.
+The site shows the tachyon UI and no Cachegrind series only when no
+workload count remains.
 The site keeps only revisions that have a workload count.
 A benchmark with no measured result is left off the site.
 
@@ -148,28 +160,29 @@ single-page application (SPA) installed on top (same ~index.json~ /
 ~graphs/**~ / ~regressions.json~ data contract).
 No server-side app; works on GitHub Pages and any other static host.
 
-** Refreshing the published UI after a new ~asv publish~
+** Publishing the site
 
 A workflow run on ~main~ or ~develop~ copies the built site onto ~gh-pages~.
 Files an ignore rule would skip are copied with the rest of the site.
-To refresh the site by hand:
+A run on any other ref leaves ~gh-pages~ unchanged.
+
+The workflow builds that site with ~scripts/publish_site.py~.
+That command publishes the workload counts, runs ~asv-tachyon install~
+for the UI pinned in ~requirements.txt~, and inserts the page snippet.
+Rebuild the same tree from the pinned revision with:
 
 #+begin_src bash
-pip install asv-tachyon==0.5.8
-# after asv publish into html_dir (or after dvc checkout of published outputs)
-asv-tachyon install path/to/html_dir
-python -c 'from pathlib import Path; p = Path("path/to/html_dir/index.html"); s = "<script defer src=\"https://antics-api.turtletech.us/antics.js\" data-token=\"b8ff45cebec74300a73543033d185c9d\"></script>"; t = p.read_text(); s in t or p.write_text(t.replace("</head>", f"    {s}\n  </head>", 1))'
-# commit/push the html_dir to the gh-pages branch
+python3 scripts/sync_results.py pull
+python3 scripts/publish_site.py --html-dir asv_outputs/html
 #+end_src
 
-Or from a checkout of ~gh-pages~:
-
-#+begin_src bash
-git checkout gh-pages
-asv-tachyon install .
-python -c 'from pathlib import Path; p = Path("index.html"); s = "<script defer src=\"https://antics-api.turtletech.us/antics.js\" data-token=\"b8ff45cebec74300a73543033d185c9d\"></script>"; t = p.read_text(); s in t or p.write_text(t.replace("</head>", f"    {s}\n  </head>", 1))'
-git add --all --force && git commit -m "ENH: refresh asv-tachyon UI" && git push origin gh-pages
-#+end_src
+Pass ~--staging-dir~ when profile artifacts should be merged.
+Without that directory the command leaves ~profiles.json~ unwritten.
+Do not publish with a bare ~asv publish~.
+Do not push a hand-built tree to ~gh-pages~.
+A bare publish skips the body-only overlay and the baseline check.
+The next run on ~main~ or ~develop~ replaces ~gh-pages~ with the
+workflow tree.
 
 * Contributing
 
@@ -188,6 +201,8 @@ python3 scripts/gen_cachegrind_suite.py --check
 #+end_src
 
 Use the tail of ~subsets/tag_commits.txt~ as a ~HASHFILE~.
+Pass that file as the positional range.
+In asv 0.6.6, ~-k~ skips benchmarks that already have results.
 
 #+begin_src bash
 awk '{print $2}' subsets/tag_commits.txt | tail -n 20 > revs.txt
@@ -196,7 +211,7 @@ export ASV_NUMPY_RESULTS_DIR="$PWD/asv_outputs/results/body"
 export ASV_NUMPY_MACHINE=cachegrind
 asv --config asv-body.conf.json machine --yes --machine cachegrind
 asv --config asv-body.conf.json run --machine cachegrind \
-  -k HASHFILE:revs.txt
+  HASHFILE:revs.txt
 #+end_src
 
 * License

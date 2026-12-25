@@ -103,7 +103,9 @@ jobs:
           if [ "${ASV_NUMPY_MEASURE:-}" = "1" ]; then
             python scripts/sync_results.py pull --revision "${HF_RESULTS_PUSH_REVISION}"
           else
-            python scripts/sync_results.py pull
+            pin_repo="$(python -c 'import json; print(json.load(open("results-store.json"))["repo_id"])')"
+            pin_rev="$(python -c 'import json; print(json.load(open("results-store.json"))["revision"])')"
+            python scripts/sync_results.py pull --repo-id "${pin_repo}" --revision "${pin_rev}"
           fi
 
       - name: Run Cachegrind benchmarks
