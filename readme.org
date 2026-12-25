@@ -150,8 +150,7 @@ No server-side app; works on GitHub Pages and any other static host.
 
 ** Refreshing the published UI after a new ~asv publish~
 
-A workflow run on ~develop~ copies the built site onto ~gh-pages~.
-A run on ~main~ leaves ~gh-pages~ unchanged.
+A workflow run on ~main~ or ~develop~ copies the built site onto ~gh-pages~.
 Files an ignore rule would skip are copied with the rest of the site.
 To refresh the site by hand:
 

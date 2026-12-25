@@ -4,8 +4,8 @@ set -euo pipefail
 html_dir="${1:?html directory}"
 remote="${2:-origin}"
 
-if [[ "${GITHUB_REF:-}" != "refs/heads/develop" ]]; then
-  echo "This run is not on develop, so gh-pages stays as it is."
+if [[ "${GITHUB_REF:-}" != "refs/heads/develop" && "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+  echo "This run is not on main or develop, so gh-pages stays as it is."
   exit 0
 fi
 
