@@ -6,15 +6,12 @@ import json
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestPublishPin(unittest.TestCase):
     def test_publish_run_passes_the_pinned_dataset(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(
-            encoding="utf-8"
-        )
+        workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
         store = json.loads((ROOT / "results-store.json").read_text(encoding="utf-8"))
         self.assertEqual(len(store["revision"]), 40)
         self.assertIn(
