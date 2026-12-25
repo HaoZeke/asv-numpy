@@ -51,8 +51,9 @@ Pass ~--revision main~ before measuring to build on the latest dataset
 branch head.
 The Pages workflow pulls dataset branch ~main~ before a manual
 measurement run.
-When it only publishes, the pull passes the dataset id and the
-revision from ~results-store.json~.
+When it only publishes, the pull passes the dataset id, the revision,
+and the dataset path from ~results-store.json~.
+That pull writes ~asv_outputs/results~, which the publisher reads.
 A push writes to the branch named by ~push_revision~ in
 ~results-store.json~ and needs a token.
 ~--revision~ and ~HF_RESULTS_PUSH_REVISION~ override that branch.
