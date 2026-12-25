@@ -95,9 +95,7 @@ class TestPublishGhPages(unittest.TestCase):
                 self.assertEqual(self._published(), before)
 
     def test_deploy_push_does_not_send_tags(self) -> None:
-        _git(
-            "fetch", "-q", "--no-tags", "origin", "refs/heads/gh-pages", cwd=self.checkout
-        )
+        _git("fetch", "-q", "--no-tags", "origin", "refs/heads/gh-pages", cwd=self.checkout)
         _git("tag", "-a", "v0", "-m", "Local tag.", "FETCH_HEAD", cwd=self.checkout)
         _git("config", "push.followTags", "true", cwd=self.checkout)
         proc = self._run("refs/heads/main")
