@@ -306,11 +306,12 @@ def push(opts: Options) -> int:
             "Run a complete pull before pushing."
         )
     expected = opts.pulled_revision if recorded is None else recorded
-    if not COMMIT_SHA.fullmatch(expected):
+    if not re.fullmatch(r"[0-9a-f]{40}", expected):
         raise SyncError(
             f"Cannot guard push to {opts.repo_id} revision {opts.revision}: "
-            f"pulled revision {expected!r} is not a commit sha. "
-            "Pull results first or set HF_RESULTS_REVISION to the pulled commit sha."
+            f"pulled revision {expected!r} is not a full commit sha. "
+            "Pull results first or set HF_RESULTS_REVISION to the full "
+            "40-character commit sha."
         )
     api = HfApi()
     head = api.repo_info(

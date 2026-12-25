@@ -254,7 +254,11 @@ def _keep_constructor(cls: type, namespace: dict[str, object]) -> None:
     namespace["__init__"] = init
     try:
         probe = cls()
-    except Exception:
+    except Exception as exc:
+        print(
+            f"{cls.__qualname__} could not be constructed for discovery: {exc}",
+            file=sys.stderr,
+        )
         return
     assigned = vars(probe)
     for attr in _INSTANCE_DISCOVERY_ATTRS:

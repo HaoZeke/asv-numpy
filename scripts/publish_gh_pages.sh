@@ -51,5 +51,5 @@ git -C "$work" \
   -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
   -c commit.gpgsign=false \
   commit -q -m "Publish the benchmark site."
-git -C "$work" push "$remote" HEAD:refs/heads/gh-pages
+git -C "$work" push --no-follow-tags "$remote" HEAD:refs/heads/gh-pages
 echo "Published the built site to gh-pages."

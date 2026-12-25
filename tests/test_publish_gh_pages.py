@@ -94,6 +94,18 @@ class TestPublishGhPages(unittest.TestCase):
                 self.assertIn("gh-pages stays as it is", proc.stdout)
                 self.assertEqual(self._published(), before)
 
+    def test_deploy_push_does_not_send_tags(self) -> None:
+        _git(
+            "fetch", "-q", "--no-tags", "origin", "refs/heads/gh-pages", cwd=self.checkout
+        )
+        _git("tag", "-a", "v0", "-m", "Local tag.", "FETCH_HEAD", cwd=self.checkout)
+        _git("config", "push.followTags", "true", cwd=self.checkout)
+        proc = self._run("refs/heads/main")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        index = _git("show", "gh-pages:index.html", cwd=self.remote)
+        self.assertEqual(index, "new")
+        self.assertEqual(_git("tag", "--list", cwd=self.remote), "")
+
     def test_workflow_uploads_and_deploys_only_main_and_develop(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
         guards = re.findall(r"^\s*if: \$\{\{ (.*github\.ref .*) \}\}$", text, re.MULTILINE)

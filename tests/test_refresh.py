@@ -491,20 +491,38 @@ class TestRefresh(unittest.TestCase):
 
     def test_push_refuses_a_branch_that_only_shares_a_prefix(self) -> None:
         prefix = "ab58ca7"
+        pulled = prefix + ("1" * 33)
         moved = prefix + ("0" * 33)
         env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
         with tempfile.TemporaryDirectory() as tmp:
             results = Path(tmp)
             (results / "sample.json").write_text("{}", encoding="utf-8")
-            sync_results._write_pulled_revision(results, prefix)
+            sync_results._write_pulled_revision(results, pulled)
+            self.assertTrue(pulled.startswith(prefix))
             self.assertTrue(moved.startswith(prefix))
-            self.assertNotEqual(moved, prefix)
+            self.assertNotEqual(moved, pulled)
             with patch.object(sync_results, "HfApi") as api, patch.dict(
                 sync_results.os.environ, env
             ), redirect_stderr(io.StringIO()):
                 api.return_value.repo_info.return_value.sha = moved
                 rc = sync_results.main(["push", "--results-dir", str(results)])
             self.assertEqual(rc, 2)
+            api.return_value.upload_folder.assert_not_called()
+
+    def test_push_refuses_a_short_pulled_revision(self) -> None:
+        env = {"HF_TOKEN": "dummy", "HF_RESULTS_REVISION": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp)
+            (results / "sample.json").write_text("{}", encoding="utf-8")
+            sync_results._write_pulled_revision(results, "ab58ca7")
+            err = io.StringIO()
+            with patch.object(sync_results, "HfApi") as api, patch.dict(
+                sync_results.os.environ, env
+            ), redirect_stderr(err):
+                rc = sync_results.main(["push", "--results-dir", str(results)])
+            self.assertEqual(rc, 2)
+            self.assertIn("full 40-character commit sha", err.getvalue())
+            api.return_value.repo_info.assert_not_called()
             api.return_value.upload_folder.assert_not_called()
 
     def test_push_refuses_non_sha_pulled_revision_without_marker(self) -> None:
