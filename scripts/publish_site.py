@@ -42,7 +42,7 @@ ANTICS_SNIPPET = (
     '<script defer src="https://antics-api.turtletech.us/antics.js" '
     'data-token="b8ff45cebec74300a73543033d185c9d"></script>'
 )
-SITE_ASSETS = ROOT / "site"
+SITE_ASSETS = ROOT / "site_assets"
 SITE_URL = "https://haozeke.github.io/asv-numpy/"
 SITE_TITLE = "NumPy Cachegrind Benchmarks | Archived asv Viewer"
 SITE_DESCRIPTION = (
