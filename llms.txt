@@ -1,0 +1,13 @@
+# Benchmark suite for NumPy
+
+> Archived Valgrind Cachegrind instruction-count benchmarks for NumPy releases in an asv-tachyon viewer.
+
+This site publishes body-scoped Valgrind Cachegrind instruction counts measured across NumPy commits. Raw measurement rows live in a pinned Hugging Face dataset rather than in Git.
+
+## Primary resources
+
+- [Benchmark viewer](https://haozeke.github.io/asv-numpy/): Static asv-tachyon single-page viewer over published Cachegrind series.
+- [Published index JSON](https://haozeke.github.io/asv-numpy/index.json): Machine-readable benchmark catalog with revisions and graph definitions.
+- [Source repository](https://github.com/HaoZeke/asv-numpy): Benchmark suite and publishing scripts.
+- [Pinned results dataset](https://huggingface.co/datasets/HaoZeke/asv-numpy-results): Stored measurement rows referenced by `results-store.json`.
+- [NumPy project](https://numpy.org/): Upstream numerical computing library measured by this suite.
