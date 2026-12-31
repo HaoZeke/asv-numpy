@@ -549,6 +549,32 @@ class TestRefresh(unittest.TestCase):
         self.assertEqual(once, twice)
         self.assertEqual(once.count(publish_site.ANTICS_SNIPPET), 1)
 
+    def test_enhance_index_html_idempotent_and_complete(self) -> None:
+        html = (
+            '<!doctype html><html lang="en"><head>'
+            "<title>asv · tachyon</title></head>"
+            '<body><div id="root"></div></body></html>'
+        )
+        once = publish_site.enhance_index_html(html)
+        twice = publish_site.enhance_index_html(once)
+        self.assertEqual(once, twice)
+        self.assertIn(f"<title>{publish_site.SITE_TITLE}</title>", once)
+        self.assertIn(publish_site.HEAD_METADATA_MARKER, once)
+        self.assertIn('property="og:image:alt"', once)
+        self.assertIn('name="twitter:image:alt"', once)
+        self.assertIn('type="application/ld+json"', once)
+        self.assertIn("<h1>NumPy Cachegrind Benchmarks</h1>", once)
+        self.assertEqual(once.count(publish_site.ANTICS_SNIPPET), 1)
+
+    def test_install_site_assets_copies_crawler_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            html_dir = Path(tmp) / "html"
+            html_dir.mkdir()
+            copied = publish_site.install_site_assets(html_dir)
+            for name in ("robots.txt", "sitemap.xml", "llms.txt"):
+                self.assertIn(name, copied)
+                self.assertTrue((html_dir / name).is_file())
+
     def test_inherited_timed_method_names_public_subclass(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
