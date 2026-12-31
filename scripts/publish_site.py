@@ -15,6 +15,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +41,75 @@ _SKIP_RESULT_NAMES = {"machine.json", "benchmarks.json"}
 ANTICS_SNIPPET = (
     '<script defer src="https://antics-api.turtletech.us/antics.js" '
     'data-token="b8ff45cebec74300a73543033d185c9d"></script>'
+)
+SITE_ASSETS = ROOT / "site_assets"
+SITE_URL = "https://haozeke.github.io/asv-numpy/"
+SITE_TITLE = "NumPy Cachegrind Benchmarks | Archived asv Viewer"
+SITE_DESCRIPTION = (
+    "Archived Valgrind Cachegrind instruction-count benchmarks for NumPy "
+    "releases in a static asv-tachyon viewer."
+)
+OG_IMAGE_URL = f"{SITE_URL}og-card.png"
+OG_IMAGE_ALT = "NumPy Cachegrind Benchmarks archived asv-tachyon viewer preview card"
+HEAD_METADATA_MARKER = f'<link rel="canonical" href="{SITE_URL}" />'
+_TITLE_RE = re.compile(r"<title>.*?</title>", re.DOTALL)
+_SITE_JSON_LD = json.dumps(
+    {
+        "@context": "https://schema.org",
+        "@type": "Dataset",
+        "name": "NumPy Cachegrind Benchmarks",
+        "description": SITE_DESCRIPTION,
+        "url": SITE_URL,
+        "isAccessibleForFree": True,
+        "license": "https://github.com/HaoZeke/asv-numpy/blob/main/LICENSE",
+        "creator": {
+            "@type": "Person",
+            "name": "Rohit Goswami",
+            "url": "https://rgoswami.me/",
+        },
+        "distribution": [
+            {
+                "@type": "DataDownload",
+                "encodingFormat": "application/json",
+                "contentUrl": f"{SITE_URL}index.json",
+            }
+        ],
+        "sameAs": [
+            "https://github.com/HaoZeke/asv-numpy",
+            "https://huggingface.co/datasets/HaoZeke/asv-numpy-results",
+        ],
+    },
+    separators=(",", ":"),
+)
+SITE_HEAD_METADATA = "\n".join(
+    [
+        f'    <meta name="description" content="{SITE_DESCRIPTION}" />',
+        f"    {HEAD_METADATA_MARKER}",
+        '    <meta property="og:type" content="website" />',
+        '    <meta property="og:site_name" content="NumPy Cachegrind Benchmarks" />',
+        f'    <meta property="og:title" content="{SITE_TITLE}" />',
+        f'    <meta property="og:description" content="{SITE_DESCRIPTION}" />',
+        f'    <meta property="og:url" content="{SITE_URL}" />',
+        f'    <meta property="og:image" content="{OG_IMAGE_URL}" />',
+        '    <meta property="og:image:width" content="1200" />',
+        '    <meta property="og:image:height" content="630" />',
+        f'    <meta property="og:image:alt" content="{OG_IMAGE_ALT}" />',
+        '    <meta name="twitter:card" content="summary_large_image" />',
+        f'    <meta name="twitter:title" content="{SITE_TITLE}" />',
+        f'    <meta name="twitter:description" content="{SITE_DESCRIPTION}" />',
+        f'    <meta name="twitter:image" content="{OG_IMAGE_URL}" />',
+        f'    <meta name="twitter:image:alt" content="{OG_IMAGE_ALT}" />',
+        f'    <script type="application/ld+json">{_SITE_JSON_LD}</script>',
+    ]
+)
+FALLBACK_ROOT_HTML = (
+    '<div id="root"><main>'
+    "<h1>NumPy Cachegrind Benchmarks</h1>"
+    f"<p>{SITE_DESCRIPTION}</p>"
+    '<p>Enable JavaScript to inspect interactive benchmark series, or open the '
+    '<a href="./index.json">published JSON index</a> and '
+    '<a href="https://github.com/HaoZeke/asv-numpy">source repository</a>.</p>'
+    "</main></div>"
 )
 
 
@@ -479,6 +549,38 @@ def insert_antics(html: str) -> str:
     return html.replace(needle, f"    {ANTICS_SNIPPET}\n  {needle}", 1)
 
 
+def enhance_index_html(html: str) -> str:
+    """Insert page title, discovery metadata, structured data, and static fallback."""
+    needle = "</head>"
+    if needle not in html:
+        raise ValueError("index.html has no closing head tag")
+    title_tag = f"<title>{SITE_TITLE}</title>"
+    if _TITLE_RE.search(html):
+        html = _TITLE_RE.sub(title_tag, html, count=1)
+    else:
+        html = html.replace(needle, f"    {title_tag}\n  {needle}", 1)
+    if HEAD_METADATA_MARKER not in html:
+        html = html.replace(needle, f"{SITE_HEAD_METADATA}\n  {needle}", 1)
+    if '<div id="root"></div>' in html:
+        html = html.replace('<div id="root"></div>', FALLBACK_ROOT_HTML, 1)
+    return insert_antics(html)
+
+
+def install_site_assets(
+    html_dir: Path, assets_dir: Path = SITE_ASSETS
+) -> list[str]:
+    """Copy crawler and social-preview assets into the built HTML directory."""
+    if not assets_dir.is_dir():
+        return []
+    copied: list[str] = []
+    for path in sorted(assets_dir.iterdir()):
+        if not path.is_file():
+            continue
+        shutil.copy2(path, html_dir / path.name)
+        copied.append(path.name)
+    return copied
+
+
 def install_ui(html_dir: Path) -> None:
     subprocess.run(["asv-tachyon", "install", str(html_dir)], check=True)
 
@@ -556,8 +658,11 @@ def _publish(args: argparse.Namespace) -> int:
                 )
                 write_empty_site(html_dir, conf)
     install_ui(html_dir)
+    install_site_assets(html_dir)
     index = html_dir / "index.html"
-    index.write_text(insert_antics(index.read_text(encoding="utf-8")), encoding="utf-8")
+    index.write_text(
+        enhance_index_html(index.read_text(encoding="utf-8")), encoding="utf-8"
+    )
     staging = args.staging_dir
     if staging is None:
         env_dir = os.environ.get("ASV_HPC_PROFILE_DIR", "").strip()
