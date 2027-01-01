@@ -1,0 +1,18 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Contact: mailto:rgoswami@ieee.org
+Contact: https://github.com/HaoZeke/asv-numpy/security/advisories/new
+Expires: 2027-12-31T23:59:59.000Z
+Encryption: openpgp4fpr:74b1f67d8e43a94a755407689ccce36402cb49a6
+Preferred-Languages: en
+Canonical: https://haozeke.github.io/asv-numpy/.well-known/security.txt
+Policy: https://github.com/HaoZeke/asv-numpy/blob/main/SECURITY.md
+
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQTLWnIjE7Jxfx+YNxaG0nKo6W94UwUCazdESAAKCRCG0nKo6W94
+U0HGAP0enxaKk4KBx7vXJur29toka/l5/0kiSS7zUh8df01qWwEAkNC5GO39riGq
+kJi8QCrAiW0C0nxT5zbzrOPuyA1W3QI=
+=rDsa
+-----END PGP SIGNATURE-----

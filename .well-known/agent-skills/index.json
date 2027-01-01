@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "asv-numpy",
+      "type": "skill-md",
+      "description": "Reference guide for the NumPy Cachegrind Benchmarks archived asv-tachyon viewer, dataset schema, baseline subtraction methodology, and published JSON index.",
+      "url": "https://haozeke.github.io/asv-numpy/.well-known/agent-skills/asv-numpy/SKILL.md",
+      "digest": "sha256:7e2790f70065b017dde50fd12b1460b681468a2f67b49f63550e273c99f2b502"
+    }
+  ]
+}
