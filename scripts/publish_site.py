@@ -83,8 +83,10 @@ _SITE_JSON_LD = json.dumps(
 )
 SITE_HEAD_METADATA = "\n".join(
     [
+        '    <meta name="color-scheme" content="light dark" />',
         f'    <meta name="description" content="{SITE_DESCRIPTION}" />',
         f"    {HEAD_METADATA_MARKER}",
+        f'    <link rel="service-doc" href="{SITE_URL}llms.txt" type="text/markdown" />',
         '    <meta property="og:type" content="website" />',
         '    <meta property="og:site_name" content="NumPy Cachegrind Benchmarks" />',
         f'    <meta property="og:title" content="{SITE_TITLE}" />',
@@ -100,6 +102,7 @@ SITE_HEAD_METADATA = "\n".join(
         f'    <meta name="twitter:image" content="{OG_IMAGE_URL}" />',
         f'    <meta name="twitter:image:alt" content="{OG_IMAGE_ALT}" />',
         f'    <script type="application/ld+json">{_SITE_JSON_LD}</script>',
+        f'    <script defer src="{SITE_URL}webmcp.js"></script>',
     ]
 )
 FALLBACK_ROOT_HTML = (
@@ -569,15 +572,19 @@ def enhance_index_html(html: str) -> str:
 def install_site_assets(
     html_dir: Path, assets_dir: Path = SITE_ASSETS
 ) -> list[str]:
-    """Copy crawler and social-preview assets into the built HTML directory."""
+    """Copy crawler, discovery, and social-preview assets into the built HTML directory."""
     if not assets_dir.is_dir():
         return []
     copied: list[str] = []
     for path in sorted(assets_dir.iterdir()):
-        if not path.is_file():
-            continue
-        shutil.copy2(path, html_dir / path.name)
-        copied.append(path.name)
+        if path.is_file():
+            shutil.copy2(path, html_dir / path.name)
+            copied.append(path.name)
+        elif path.is_dir():
+            shutil.copytree(path, html_dir / path.name, dirs_exist_ok=True)
+            for child in sorted(path.rglob("*")):
+                if child.is_file():
+                    copied.append(child.relative_to(assets_dir).as_posix())
     return copied
 
 
